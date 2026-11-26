@@ -1,0 +1,9 @@
+services:
+  rabbitmq:
+    image: rabbitmq:4.4.1-management
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: hw3
+      RABBITMQ_DEFAULT_PASS: hw3-local
