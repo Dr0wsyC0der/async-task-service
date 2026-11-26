@@ -54,13 +54,26 @@ func (s *TaskService) GetTaskStatus(id string) (domain.Status, error) {
 	return task.Status, nil
 }
 
-func (s *TaskService) GetTaskResult(id string) (string, error) {
+func (s *TaskService) GetTaskResult(id string) (result string, ready bool, err error) {
 	task, err := s.repo.GetByID(id)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if task.Status != domain.StatusReady {
-		return "", nil
+		return "", false, nil
 	}
-	return task.Result, nil
+	return task.Result, true, nil
+}
+
+func (s *TaskService) CompleteTask(taskID, result string) error {
+	task, err := s.repo.GetByID(taskID)
+	if err != nil {
+		return err
+	}
+
+	task.Result = result
+	task.Status = domain.StatusReady
+
+	return s.repo.Update(task)
+
 }

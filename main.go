@@ -45,6 +45,9 @@ func main() {
 	mux.Handle("GET /result/{task_id}",
 		handler.RequireSession(sessionRepo, http.HandlerFunc(taskHandler.GetTaskResult)),
 	)
+	mux.Handle("POST /commit",
+		handler.RequireWorkerToken(os.Getenv("WORKER_TOKEN"), http.HandlerFunc(taskHandler.CommitTask)),
+	)
 	mux.HandleFunc("POST /register", authHandler.Register)
 	mux.HandleFunc("POST /login", authHandler.Login)
 	mux.Handle("/swagger/", httpSwagger.WrapHandler)
