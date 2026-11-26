@@ -54,7 +54,7 @@ func (h *TaskHandler) CreateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	task, err := h.service.CreateTask(req.Code, req.Language)
+	task, err := h.service.CreateTask(r.Context(), req.Code, req.Language)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

@@ -3,9 +3,11 @@ package main
 import (
 	"log"
 	"net/http"
+	"os"
 
 	_ "github.com/Dr0wsyC0der/async-task-service/docs"
 	"github.com/Dr0wsyC0der/async-task-service/internal/handler"
+	"github.com/Dr0wsyC0der/async-task-service/internal/queue"
 	"github.com/Dr0wsyC0der/async-task-service/internal/repository/memory"
 	"github.com/Dr0wsyC0der/async-task-service/internal/service"
 	httpSwagger "github.com/swaggo/http-swagger"
@@ -21,11 +23,15 @@ import (
 // @name Authorization
 // @description Enter Bearer followed by a space and the session token from POST /login.
 func main() {
+	publisher, err := queue.NewPublisher(os.Getenv("RABBITMQ_URL"), "code.tasks")
+	if err != nil {
+		log.Fatalf("open RabbitMQ publisher: %v", err)
+	}
 	memoryRepo := memory.NewTaskStorage()
 	userRepo := memory.NewUserStorage()
 	sessionRepo := memory.NewSessionStorage()
 	authService := service.NewAuthService(userRepo, sessionRepo)
-	taskService := service.NewTaskService(memoryRepo)
+	taskService := service.NewTaskService(memoryRepo, publisher)
 	taskHandler := handler.NewTaskHandler(taskService)
 	authHandler := handler.NewAuthHandler(authService)
 	mux := http.NewServeMux()

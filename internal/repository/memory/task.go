@@ -47,4 +47,11 @@ func (s *TaskStorage) Update(task domain.Task) error {
 	return nil
 }
 
+func (s *TaskStorage) Delete(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.tasks, id)
+	return nil
+}
+
 var _ repository.TaskRepository = (*TaskStorage)(nil)
