@@ -17,6 +17,11 @@ type CreateTaskResponse struct {
 	ID string `json:"task_id"`
 }
 
+type CommitTaskRequest struct {
+	TaskID string `json:"task_id"`
+	Result string `json:"result"`
+}
+
 type TaskStatusResponse struct {
 	Status domain.Status `json:"status"`
 }
@@ -54,7 +59,7 @@ func (h *TaskHandler) CreateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	task, err := h.service.CreateTask(req.Code, req.Language)
+	task, err := h.service.CreateTask(r.Context(), req.Code, req.Language)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -104,17 +109,38 @@ func (h *TaskHandler) GetTaskStatus(w http.ResponseWriter, r *http.Request) {
 // @Router       /result/{task_id} [get]
 func (h *TaskHandler) GetTaskResult(w http.ResponseWriter, r *http.Request) {
 	taskID := r.PathValue("task_id")
-	result, err := h.service.GetTaskResult(taskID)
+	result, ready, err := h.service.GetTaskResult(taskID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	if result == "" {
+	if !ready {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
 	resp := TaskResultResponse{Result: result}
 	json.NewEncoder(w).Encode(resp)
+}
+
+func (h *TaskHandler) CommitTask(w http.ResponseWriter, r *http.Request) {
+	var req CommitTaskRequest
+	err := json.NewDecoder(r.Body).Decode(&req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	if req.TaskID == "" {
+		http.Error(w, "task_id is required", http.StatusBadRequest)
+		return
+	}
+
+	err = h.service.CompleteTask(req.TaskID, req.Result)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

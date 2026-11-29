@@ -1,0 +1,63 @@
+services:
+  rabbitmq:
+    image: rabbitmq:4.4.1-management
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: hw3
+      RABBITMQ_DEFAULT_PASS: hw3-local
+    healthcheck:
+      test: [ "CMD", "rabbitmq-diagnostics", "-q", "check_port_listener", "5672" ]
+      interval: 3s
+      timeout: 5s
+      retries: 15
+  api:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      RABBITMQ_URL: "amqp://hw3:hw3-local@rabbitmq:5672/"
+      WORKER_TOKEN: "${WORKER_TOKEN:-local-test-token}"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8000/swagger/doc.json" ]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+  worker:
+    build:
+      context: .
+      dockerfile: internal/cmd/codeprocessor/Dockerfile
+    environment:
+      RABBITMQ_URL: "amqp://hw3:hw3-local@rabbitmq:5672/"
+      RABBITMQ_QUEUE: "code.tasks"
+      API_COMMIT_URL: "http://api:8000/commit"
+      WORKER_TOKEN: "${WORKER_TOKEN:-local-test-token}"
+      DOCKER_HOST: "unix:///var/run/docker.sock"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+  tests:
+    image: python:3.14-slim-trixie
+    profiles: [ "test" ]
+    working_dir: /tests
+    environment:
+      BASE_URL: "http://api:8000"
+    volumes:
+      - ./test_api.py:/tests/test_api.py:ro
+    depends_on:
+      api:
+        condition: service_healthy
+      worker:
+        condition: service_started
+    command:
+      - sh
+      - -c
+      - python -m pip install --no-cache-dir -q pytest requests && python -m pytest -q /tests/test_api.py
