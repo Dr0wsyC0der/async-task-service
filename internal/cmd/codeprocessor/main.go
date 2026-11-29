@@ -1,9 +1,16 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"log"
+	"net/http"
 	"os"
+	"time"
+
+	"github.com/Dr0wsyC0der/async-task-service/internal/runner"
 
 	"github.com/Dr0wsyC0der/async-task-service/internal/queue"
 	amqp "github.com/rabbitmq/amqp091-go"
@@ -42,6 +49,17 @@ func run() error {
 		return err
 	}
 
+	ctx := context.Background()
+	dockerRunner, err := runner.NewDockerRunner(ctx, "async-code-runner:dev")
+	if err != nil {
+		return fmt.Errorf("initialize Docker runner: %w", err)
+	}
+	defer dockerRunner.Close()
+
+	httpClient := &http.Client{Timeout: 5 * time.Second}
+	commitURL := os.Getenv("API_COMMIT_URL")
+	workerToken := os.Getenv("WORKER_TOKEN")
+
 	deliveries, err := ch.Consume(q.Name, "", false, false, false, false, nil)
 	if err != nil {
 		return err
@@ -59,10 +77,60 @@ func run() error {
 		}
 
 		log.Printf("received task %s", message.TaskID)
+
+		var output string
+
+		if message.Language == "python" {
+			result, err := dockerRunner.RunPython(ctx, message.Code)
+			if err != nil {
+				return fmt.Errorf("run Python task %s: %w", message.TaskID, err)
+			}
+			output = result.Stdout + result.Stderr
+			log.Printf("task %s: exit=%d stdout=%q stderr=%q",
+				message.TaskID, result.ExitCode, result.Stdout, result.Stderr)
+		} else {
+			output = fmt.Sprintf("unsupported language: %q", message.Language)
+		}
+		if err := commitResult(ctx, httpClient, commitURL, workerToken, message.TaskID, output); err != nil {
+			return fmt.Errorf("commit task %s: %w", message.TaskID, err)
+		}
 		if err := delivery.Ack(false); err != nil {
 			return err
 		}
 	}
 
+	return nil
+}
+
+func commitResult(ctx context.Context, client *http.Client, commitURL, token, taskID, output string) error {
+	payload := struct {
+		TaskID string `json:"task_id"`
+		Result string `json:"result"`
+	}{
+		TaskID: taskID,
+		Result: output,
+	}
+
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, commitURL, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("commit returned %s", resp.Status)
+	}
 	return nil
 }
