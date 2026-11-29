@@ -48,13 +48,21 @@ func (r *DockerRunner) RunPython(ctx context.Context, code string) (result RunRe
 	options := client.ContainerCreateOptions{
 		Image: r.image,
 		Config: &container.Config{
-			Cmd: []string{"python3", "-B", "-c", code},
+			Cmd: []string{
+				"sh", "-c",
+				`printf '%s' "$1" > /work/main.py && exec python3 -B /work/main.py`,
+				"runner",
+				code,
+			},
 		},
 		HostConfig: &container.HostConfig{
 			NetworkMode:    "none",
 			ReadonlyRootfs: true,
-			CapDrop:        []string{"ALL"},
-			SecurityOpt:    []string{"no-new-privileges"},
+			Tmpfs: map[string]string{
+				"/work": "rw,nosuid,nodev,noexec,size=16m,mode=0700,uid=10001,gid=10001",
+			},
+			CapDrop:     []string{"ALL"},
+			SecurityOpt: []string{"no-new-privileges"},
 			Resources: container.Resources{
 				Memory:    128 * 1024 * 1024,
 				NanoCPUs:  500_000_000,
