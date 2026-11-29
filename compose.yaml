@@ -44,3 +44,20 @@ services:
         condition: service_healthy
       api:
         condition: service_healthy
+  tests:
+    image: python:3.14-slim-trixie
+    profiles: [ "test" ]
+    working_dir: /tests
+    environment:
+      BASE_URL: "http://api:8000"
+    volumes:
+      - ./test_api.py:/tests/test_api.py:ro
+    depends_on:
+      api:
+        condition: service_healthy
+      worker:
+        condition: service_started
+    command:
+      - sh
+      - -c
+      - python -m pip install --no-cache-dir -q pytest requests && python -m pytest -q /tests/test_api.py
