@@ -22,6 +22,10 @@ type RunResult struct {
 	ExitCode int64
 }
 
+type RunOptions struct {
+	WorkDirExecutable bool
+}
+
 func NewDockerRunner(ctx context.Context, image string) (*DockerRunner, error) {
 	cli, err := client.New(client.FromEnv)
 	if err != nil {
@@ -41,11 +45,11 @@ func (r *DockerRunner) Close() error {
 	return r.cli.Close()
 }
 
-func (r *DockerRunner) Run(ctx context.Context, cmd []string) (result RunResult, err error) {
+func (r *DockerRunner) Run(ctx context.Context, cmd []string, opts RunOptions) (result RunResult, err error) {
 	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
-	created, err := r.cli.ContainerCreate(runCtx, r.containerOptions(cmd))
+	created, err := r.cli.ContainerCreate(runCtx, r.containerOptions(cmd, opts))
 	if err != nil {
 		return RunResult{}, err
 	}
@@ -85,7 +89,11 @@ func (r *DockerRunner) Run(ctx context.Context, cmd []string) (result RunResult,
 	return result, nil
 }
 
-func (r *DockerRunner) containerOptions(cmd []string) client.ContainerCreateOptions {
+func (r *DockerRunner) containerOptions(cmd []string, opts RunOptions) client.ContainerCreateOptions {
+	workDirMode := "noexec"
+	if opts.WorkDirExecutable {
+		workDirMode = "exec"
+	}
 	pidsLimit := int64(32)
 	options := client.ContainerCreateOptions{
 		Image: r.image,
@@ -96,7 +104,7 @@ func (r *DockerRunner) containerOptions(cmd []string) client.ContainerCreateOpti
 			NetworkMode:    "none",
 			ReadonlyRootfs: true,
 			Tmpfs: map[string]string{
-				"/work": "rw,nosuid,nodev,noexec,size=16m,mode=0700,uid=10001,gid=10001",
+				"/work": "rw,nosuid,nodev," + workDirMode + ",size=16m,mode=0700,uid=10001,gid=10001",
 			},
 			CapDrop:     []string{"ALL"},
 			SecurityOpt: []string{"no-new-privileges"},

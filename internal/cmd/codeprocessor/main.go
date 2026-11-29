@@ -115,20 +115,34 @@ func processDelivery(ctx context.Context, delivery amqp.Delivery, dockerRunner *
 		return delivery.Nack(false, false)
 	}
 	log.Printf("received task %s", message.TaskID)
-	var output string
-	if message.Language == "python" {
-		result, err := languages.RunPython(ctx, dockerRunner, message.Code)
-		if err != nil {
-			return fmt.Errorf("run Python task %s: %w", message.TaskID, err)
-		}
-		output = result.Stdout + result.Stderr
-		log.Printf("task %s: exit=%d stdout=%q stderr=%q",
-			message.TaskID, result.ExitCode, result.Stdout, result.Stderr)
-	} else {
-		output = fmt.Sprintf("unsupported language: %q", message.Language)
+	output, err := executeTask(ctx, dockerRunner, message)
+	if err != nil {
+		return err
 	}
 	if err := commitResult(ctx, httpClient, commitURL, workerToken, message.TaskID, output); err != nil {
 		return fmt.Errorf("commit task %s: %w", message.TaskID, err)
 	}
 	return delivery.Ack(false)
+}
+
+func executeTask(ctx context.Context, dockerRunner *runner.DockerRunner, message queue.TaskMessage) (string, error) {
+	var result runner.RunResult
+	var err error
+
+	switch message.Language {
+	case "python":
+		result, err = languages.RunPython(ctx, dockerRunner, message.Code)
+	case "gcc", "clang":
+		result, err = languages.RunC(ctx, dockerRunner, message.Language, message.Code)
+	default:
+		return fmt.Sprintf("unsupported language: %q", message.Language), nil
+	}
+
+	if err != nil {
+		return "", fmt.Errorf("run %s task %s: %w", message.Language, message.TaskID, err)
+	}
+
+	log.Printf("task %s: exit=%d stdout=%q stderr=%q",
+		message.TaskID, result.ExitCode, result.Stdout, result.Stderr)
+	return result.Stdout + result.Stderr, nil
 }

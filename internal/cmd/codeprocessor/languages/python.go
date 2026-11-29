@@ -13,5 +13,5 @@ func RunPython(ctx context.Context, dockerRunner *runner.DockerRunner, code stri
 		"runner",
 		code,
 	}
-	return dockerRunner.Run(ctx, cmd)
+	return dockerRunner.Run(ctx, cmd, runner.RunOptions{})
 }
