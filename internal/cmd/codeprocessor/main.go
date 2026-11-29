@@ -10,9 +10,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/Dr0wsyC0der/async-task-service/internal/runner"
-
+	"github.com/Dr0wsyC0der/async-task-service/internal/cmd/codeprocessor/languages"
 	"github.com/Dr0wsyC0der/async-task-service/internal/queue"
+	"github.com/Dr0wsyC0der/async-task-service/internal/runner"
 	amqp "github.com/rabbitmq/amqp091-go"
 )
 
@@ -66,35 +66,7 @@ func run() error {
 	}
 
 	for delivery := range deliveries {
-		var message queue.TaskMessage
-
-		if err := json.Unmarshal(delivery.Body, &message); err != nil || message.TaskID == "" {
-			log.Print("invalid JSON or missing task_id")
-			if err := delivery.Nack(false, false); err != nil {
-				return err
-			}
-			continue
-		}
-
-		log.Printf("received task %s", message.TaskID)
-
-		var output string
-
-		if message.Language == "python" {
-			result, err := dockerRunner.RunPython(ctx, message.Code)
-			if err != nil {
-				return fmt.Errorf("run Python task %s: %w", message.TaskID, err)
-			}
-			output = result.Stdout + result.Stderr
-			log.Printf("task %s: exit=%d stdout=%q stderr=%q",
-				message.TaskID, result.ExitCode, result.Stdout, result.Stderr)
-		} else {
-			output = fmt.Sprintf("unsupported language: %q", message.Language)
-		}
-		if err := commitResult(ctx, httpClient, commitURL, workerToken, message.TaskID, output); err != nil {
-			return fmt.Errorf("commit task %s: %w", message.TaskID, err)
-		}
-		if err := delivery.Ack(false); err != nil {
+		if err := processDelivery(ctx, delivery, dockerRunner, httpClient, commitURL, workerToken); err != nil {
 			return err
 		}
 	}
@@ -133,4 +105,30 @@ func commitResult(ctx context.Context, client *http.Client, commitURL, token, ta
 		return fmt.Errorf("commit returned %s", resp.Status)
 	}
 	return nil
+}
+
+func processDelivery(ctx context.Context, delivery amqp.Delivery, dockerRunner *runner.DockerRunner, httpClient *http.Client, commitURL, workerToken string) error {
+	var message queue.TaskMessage
+
+	if err := json.Unmarshal(delivery.Body, &message); err != nil || message.TaskID == "" {
+		log.Print("invalid JSON or missing task_id")
+		return delivery.Nack(false, false)
+	}
+	log.Printf("received task %s", message.TaskID)
+	var output string
+	if message.Language == "python" {
+		result, err := languages.RunPython(ctx, dockerRunner, message.Code)
+		if err != nil {
+			return fmt.Errorf("run Python task %s: %w", message.TaskID, err)
+		}
+		output = result.Stdout + result.Stderr
+		log.Printf("task %s: exit=%d stdout=%q stderr=%q",
+			message.TaskID, result.ExitCode, result.Stdout, result.Stderr)
+	} else {
+		output = fmt.Sprintf("unsupported language: %q", message.Language)
+	}
+	if err := commitResult(ctx, httpClient, commitURL, workerToken, message.TaskID, output); err != nil {
+		return fmt.Errorf("commit task %s: %w", message.TaskID, err)
+	}
+	return delivery.Ack(false)
 }

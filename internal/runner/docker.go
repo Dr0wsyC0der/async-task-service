@@ -41,37 +41,11 @@ func (r *DockerRunner) Close() error {
 	return r.cli.Close()
 }
 
-func (r *DockerRunner) RunPython(ctx context.Context, code string) (result RunResult, err error) {
+func (r *DockerRunner) Run(ctx context.Context, cmd []string) (result RunResult, err error) {
 	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	pidsLimit := int64(32)
-	options := client.ContainerCreateOptions{
-		Image: r.image,
-		Config: &container.Config{
-			Cmd: []string{
-				"sh", "-c",
-				`printf '%s' "$1" > /work/main.py && exec python3 -B /work/main.py`,
-				"runner",
-				code,
-			},
-		},
-		HostConfig: &container.HostConfig{
-			NetworkMode:    "none",
-			ReadonlyRootfs: true,
-			Tmpfs: map[string]string{
-				"/work": "rw,nosuid,nodev,noexec,size=16m,mode=0700,uid=10001,gid=10001",
-			},
-			CapDrop:     []string{"ALL"},
-			SecurityOpt: []string{"no-new-privileges"},
-			Resources: container.Resources{
-				Memory:    128 * 1024 * 1024,
-				NanoCPUs:  500_000_000,
-				PidsLimit: &pidsLimit,
-			},
-		},
-	}
 
-	created, err := r.cli.ContainerCreate(runCtx, options)
+	created, err := r.cli.ContainerCreate(runCtx, r.containerOptions(cmd))
 	if err != nil {
 		return RunResult{}, err
 	}
@@ -94,36 +68,78 @@ func (r *DockerRunner) RunPython(ctx context.Context, code string) (result RunRe
 		return RunResult{}, startErr
 	}
 
-	wait := r.cli.ContainerWait(runCtx, created.ID, client.ContainerWaitOptions{
+	exitCode, err := r.waitForExit(runCtx, created.ID)
+	if err != nil {
+		return RunResult{}, err
+	}
+
+	stdout, stderr, err := r.readOutput(runCtx, created.ID)
+	if err != nil {
+		return RunResult{}, err
+	}
+
+	result.ExitCode = exitCode
+	result.Stdout = stdout
+	result.Stderr = stderr
+
+	return result, nil
+}
+
+func (r *DockerRunner) containerOptions(cmd []string) client.ContainerCreateOptions {
+	pidsLimit := int64(32)
+	options := client.ContainerCreateOptions{
+		Image: r.image,
+		Config: &container.Config{
+			Cmd: cmd,
+		},
+		HostConfig: &container.HostConfig{
+			NetworkMode:    "none",
+			ReadonlyRootfs: true,
+			Tmpfs: map[string]string{
+				"/work": "rw,nosuid,nodev,noexec,size=16m,mode=0700,uid=10001,gid=10001",
+			},
+			CapDrop:     []string{"ALL"},
+			SecurityOpt: []string{"no-new-privileges"},
+			Resources: container.Resources{
+				Memory:    128 * 1024 * 1024,
+				NanoCPUs:  500_000_000,
+				PidsLimit: &pidsLimit,
+			},
+		},
+	}
+	return options
+}
+
+func (r *DockerRunner) waitForExit(ctx context.Context, containerID string) (int64, error) {
+	wait := r.cli.ContainerWait(ctx, containerID, client.ContainerWaitOptions{
 		Condition: container.WaitConditionNotRunning,
 	})
 
 	select {
 	case waitErr := <-wait.Error:
-		return RunResult{}, waitErr
+		return 0, waitErr
 	case status := <-wait.Result:
 		if status.Error != nil {
-			return RunResult{}, errors.New(status.Error.Message)
+			return 0, errors.New(status.Error.Message)
 		}
-		result.ExitCode = status.StatusCode
+		return status.StatusCode, nil
 	}
+}
 
-	logs, logsErr := r.cli.ContainerLogs(runCtx, created.ID, client.ContainerLogsOptions{
+func (r *DockerRunner) readOutput(ctx context.Context, containerID string) (string, string, error) {
+	logs, logsErr := r.cli.ContainerLogs(ctx, containerID, client.ContainerLogsOptions{
 		ShowStdout: true,
 		ShowStderr: true,
 	})
 	if logsErr != nil {
-		return RunResult{}, logsErr
+		return "", "", logsErr
 	}
 	defer logs.Close()
 
 	var stdout, stderr bytes.Buffer
 	if _, copyErr := stdcopy.StdCopy(&stdout, &stderr, logs); copyErr != nil {
-		return RunResult{}, copyErr
+		return "", "", copyErr
 	}
 
-	result.Stdout = stdout.String()
-	result.Stderr = stderr.String()
-
-	return result, nil
+	return stdout.String(), stderr.String(), nil
 }
