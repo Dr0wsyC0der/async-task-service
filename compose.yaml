@@ -61,3 +61,18 @@ services:
       - sh
       - -c
       - python -m pip install --no-cache-dir -q pytest requests && python -m pytest -q /tests/test_api.py
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: dev
+      POSTGRES_PASSWORD: dev_local
+      POSTGRES_DB: async_tasks
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: [ "CMD", "pg_isready", "-h", "127.0.0.1", "-U", "dev", "-d", "async_tasks" ]
+      interval: 3s
+      timeout: 5s
+      retries: 15
+volumes:
+  postgres_data:
