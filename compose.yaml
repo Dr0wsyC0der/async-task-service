@@ -22,6 +22,8 @@ services:
     depends_on:
       rabbitmq:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8000/swagger/doc.json" ]
       interval: 2s
@@ -74,5 +76,18 @@ services:
       interval: 3s
       timeout: 5s
       retries: 15
+  migrate:
+    image: migrate/migrate:v4.20.1
+    volumes:
+      - ./migrations:/migrations:ro
+    command:
+      - -path
+      - /migrations
+      - -database
+      - "postgres://dev:dev_local@postgres:5432/async_tasks?sslmode=disable"
+      - up
+    depends_on:
+      postgres:
+        condition: service_healthy
 volumes:
   postgres_data:
