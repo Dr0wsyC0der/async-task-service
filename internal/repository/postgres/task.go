@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// TaskRepository хранит задачи в PostgreSQL, используя общий пул подключений.
 type TaskRepository struct {
 	pool *pgxpool.Pool
 }
@@ -28,6 +29,7 @@ func (r *TaskRepository) Create(task domain.Task) error {
     VALUES ($1, $2, $3, $4, $5)
 	`
 
+	// В Go код и результат представлены строками, а в PostgreSQL хранятся как BYTEA.
 	_, err := r.pool.Exec(
 		ctx,
 		query,
@@ -58,6 +60,7 @@ func (r *TaskRepository) GetByID(id string) (domain.Task, error) {
 	var code, result []byte
 	var status string
 
+	// Scan записывает колонки по порядку SELECT, поэтому ему нужны адреса переменных.
 	err := r.pool.QueryRow(ctx, query, id).Scan(
 		&task.ID,
 		&code,
@@ -100,6 +103,7 @@ func (r *TaskRepository) Update(task domain.Task) error {
 	if err != nil {
 		return fmt.Errorf("update task: %w", err)
 	}
+	// UPDATE может выполниться без ошибки, даже если такого ID уже нет.
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("task with ID %s not found", task.ID)
 	}

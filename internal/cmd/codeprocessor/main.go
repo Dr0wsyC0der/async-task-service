@@ -23,6 +23,7 @@ func main() {
 }
 
 func run() error {
+	// Подключаемся к той же очереди, куда API отправляет задания.
 	conn, err := amqp.Dial(os.Getenv("RABBITMQ_URL"))
 	if err != nil {
 		return err
@@ -60,6 +61,7 @@ func run() error {
 	commitURL := os.Getenv("API_COMMIT_URL")
 	workerToken := os.Getenv("WORKER_TOKEN")
 
+	// Передаём autoAck=false, чтобы подтвердить сообщение вручную после сохранения результата.
 	deliveries, err := ch.Consume(q.Name, "", false, false, false, false, nil)
 	if err != nil {
 		return err
@@ -71,6 +73,7 @@ func run() error {
 	}
 	defer metricsServer.Close()
 
+	// Один воркер обрабатывает сообщения по очереди, пока RabbitMQ держит канал открытым.
 	for delivery := range deliveries {
 		if err := processDelivery(ctx, delivery, dockerRunner, httpClient, commitURL, workerToken); err != nil {
 			return err
@@ -80,6 +83,7 @@ func run() error {
 	return nil
 }
 
+// commitResult передаёт вывод в API. Ответ 204 означает, что результат сохранён.
 func commitResult(ctx context.Context, client *http.Client, commitURL, token, taskID, output string) error {
 	payload := struct {
 		TaskID string `json:"task_id"`
@@ -118,6 +122,7 @@ func processDelivery(ctx context.Context, delivery amqp.Delivery, dockerRunner *
 
 	if err := json.Unmarshal(delivery.Body, &message); err != nil || message.TaskID == "" {
 		log.Print("invalid JSON or missing task_id")
+		// Повторная доставка не исправит сообщение с неверным форматом.
 		return delivery.Nack(false, false)
 	}
 	log.Printf("received task %s", message.TaskID)
@@ -128,9 +133,11 @@ func processDelivery(ctx context.Context, delivery amqp.Delivery, dockerRunner *
 	if err := commitResult(ctx, httpClient, commitURL, workerToken, message.TaskID, output); err != nil {
 		return fmt.Errorf("commit task %s: %w", message.TaskID, err)
 	}
+	// Ack сообщает RabbitMQ, что обработанное сообщение можно удалить из очереди.
 	return delivery.Ack(false)
 }
 
+// executeTask выбирает команду для языка и измеряет время работы раннера.
 func executeTask(ctx context.Context, dockerRunner *runner.DockerRunner, message queue.TaskMessage) (string, error) {
 	var result runner.RunResult
 	var err error
@@ -155,5 +162,6 @@ func executeTask(ctx context.Context, dockerRunner *runner.DockerRunner, message
 
 	log.Printf("task %s: exit=%d stdout=%q stderr=%q",
 		message.TaskID, result.ExitCode, result.Stdout, result.Stderr)
+	// Диагностика компилятора или программы попадает в результат вместе с обычным выводом.
 	return result.Stdout + result.Stderr, nil
 }

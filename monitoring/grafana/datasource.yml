@@ -3,6 +3,7 @@ apiVersion: 1
 datasources:
   - name: Prometheus
     type: prometheus
+    # По этому UID дашборд находит источник данных.
     uid: hw4-prometheus
     access: proxy
     url: http://prometheus:9090

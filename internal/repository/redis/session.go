@@ -9,6 +9,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 )
 
+// SessionRepository хранит в Redis соответствие токена и ID пользователя.
 type SessionRepository struct {
 	client *goredis.Client
 }
@@ -22,6 +23,7 @@ func (r *SessionRepository) Create(session domain.Session) error {
 	defer cancel()
 
 	key := "session:" + session.ID
+	// SetNX записывает ключ, только если он свободен. Нулевой TTL оставляет ключ без срока действия.
 	created, err := r.client.SetNX(ctx, key, session.UserID, 0).Result()
 	if err != nil {
 		return fmt.Errorf("failed to create session: %w", err)
@@ -38,6 +40,7 @@ func (r *SessionRepository) GetByID(id string) (domain.Session, error) {
 
 	key := "session:" + id
 	userID, err := r.client.Get(ctx, key).Result()
+	// Redis возвращает отдельную ошибку для отсутствующего ключа.
 	if err == goredis.Nil {
 		return domain.Session{}, fmt.Errorf("session not found")
 	}

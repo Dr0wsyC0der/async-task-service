@@ -2,6 +2,7 @@ global:
   scrape_interval: 5s
   scrape_timeout: 2s
 
+# Prometheus опрашивает API и воркер по внутренним адресам Compose.
 scrape_configs:
   - job_name: api
     static_configs:

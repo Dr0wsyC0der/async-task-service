@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// UserRepository хранит учётные записи в PostgreSQL.
 type UserRepository struct {
 	pool *pgxpool.Pool
 }
@@ -30,6 +31,7 @@ func (r *UserRepository) Create(user domain.User) error {
 	if err != nil {
 		return fmt.Errorf("insert user: %w", err)
 	}
+	// При конфликте логина INSERT пропускает строку, а сервис получает понятную ошибку.
 	if tag.RowsAffected() == 0 {
 		return domain.ErrUserAlreadyExists
 	}

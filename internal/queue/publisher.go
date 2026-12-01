@@ -8,6 +8,7 @@ import (
 	amqp "github.com/rabbitmq/amqp091-go"
 )
 
+// Publisher держит соединение с RabbitMQ и отправляет задания в указанную очередь.
 type Publisher struct {
 	conn      *amqp.Connection
 	queueName string
@@ -26,6 +27,7 @@ func NewPublisher(url, queueName string) (*Publisher, error) {
 	}
 	defer ch.Close()
 
+	// API объявляет очередь с теми же параметрами, что и воркер.
 	_, err = ch.QueueDeclare(
 		queueName,
 		true,
@@ -63,11 +65,13 @@ func (p *Publisher) Publish(ctx context.Context, message TaskMessage) error {
 		return err
 	}
 	defer ch.Close()
+	// Confirm включает подтверждения от RabbitMQ на этом канале.
 	err = ch.Confirm(false)
 	if err != nil {
 		return err
 	}
 
+	// Пустое имя exchange направляет сообщение в очередь по её имени.
 	confirmation, err := ch.PublishWithDeferredConfirmWithContext(ctx,
 		"",
 		p.queueName,
@@ -82,6 +86,7 @@ func (p *Publisher) Publish(ctx context.Context, message TaskMessage) error {
 		return err
 	}
 
+	// Сервису нужно знать, принял ли брокер задачу, прежде чем вернуть её ID клиенту.
 	acked, err := confirmation.WaitContext(ctx)
 	if err != nil {
 		return err

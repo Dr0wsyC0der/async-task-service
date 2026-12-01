@@ -30,6 +30,7 @@ type TaskResultResponse struct {
 	Result string `json:"result"`
 }
 
+// TaskHandler принимает HTTP-запросы к задачам и делегирует работу сервису.
 type TaskHandler struct {
 	service *service.TaskService
 }
@@ -65,6 +66,7 @@ func (h *TaskHandler) CreateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Клиент получает ID сразу и позже узнаёт по нему статус и результат.
 	resp := CreateTaskResponse{ID: task.ID}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
@@ -124,6 +126,7 @@ func (h *TaskHandler) GetTaskResult(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(resp)
 }
 
+// CommitTask принимает готовый результат от воркера.
 func (h *TaskHandler) CommitTask(w http.ResponseWriter, r *http.Request) {
 	var req CommitTaskRequest
 	err := json.NewDecoder(r.Body).Decode(&req)

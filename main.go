@@ -37,6 +37,7 @@ func main() {
 // @name Authorization
 // @description Enter Bearer followed by a space and the session token from POST /login.
 func run() error {
+	// Проверяем PostgreSQL и Redis до запуска HTTP-сервера, чтобы сразу заметить сбой подключения.
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
 		return errors.New("DATABASE_URL is required")
@@ -75,6 +76,7 @@ func run() error {
 	}
 	log.Print("Redis connection ready")
 
+	// API публикует задания в RabbitMQ и хранит пользователей, задачи и сессии через репозитории.
 	publisher, err := queue.NewPublisher(os.Getenv("RABBITMQ_URL"), "code.tasks")
 	if err != nil {
 		return fmt.Errorf("open RabbitMQ publisher: %w", err)
@@ -89,6 +91,7 @@ func run() error {
 	authHandler := handler.NewAuthHandler(authService)
 	mux := http.NewServeMux()
 
+	// Пользовательские маршруты проверяют сессию из Redis.
 	mux.Handle("POST /task",
 		handler.RequireSession(sessionRepo, http.HandlerFunc(taskHandler.CreateTask)),
 	)
@@ -98,6 +101,7 @@ func run() error {
 	mux.Handle("GET /result/{task_id}",
 		handler.RequireSession(sessionRepo, http.HandlerFunc(taskHandler.GetTaskResult)),
 	)
+	// Воркер сохраняет результат через отдельный маршрут со своим токеном.
 	mux.Handle("POST /commit",
 		handler.RequireWorkerToken(os.Getenv("WORKER_TOKEN"), http.HandlerFunc(taskHandler.CommitTask)),
 	)

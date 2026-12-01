@@ -11,6 +11,7 @@ import (
 	"github.com/moby/moby/client"
 )
 
+// DockerRunner создаёт временный контейнер для каждой задачи.
 type DockerRunner struct {
 	cli   *client.Client
 	image string
@@ -45,7 +46,9 @@ func (r *DockerRunner) Close() error {
 	return r.cli.Close()
 }
 
+// Run запускает команду в контейнере, ждёт завершения и собирает вывод.
 func (r *DockerRunner) Run(ctx context.Context, cmd []string, opts RunOptions) (result RunResult, err error) {
+	// Создание, запуск и чтение вывода делят один пятисекундный таймаут.
 	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
@@ -54,6 +57,8 @@ func (r *DockerRunner) Run(ctx context.Context, cmd []string, opts RunOptions) (
 		return RunResult{}, err
 	}
 
+	// Отдельный контекст позволяет удалить контейнер даже после таймаута запуска.
+	// Именованный err сохраняет ошибку удаления вместе с ошибкой выполнения.
 	defer func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -77,6 +82,7 @@ func (r *DockerRunner) Run(ctx context.Context, cmd []string, opts RunOptions) (
 		return RunResult{}, err
 	}
 
+	// После остановки контейнера читаем весь его вывод.
 	stdout, stderr, err := r.readOutput(runCtx, created.ID)
 	if err != nil {
 		return RunResult{}, err
@@ -90,6 +96,7 @@ func (r *DockerRunner) Run(ctx context.Context, cmd []string, opts RunOptions) (
 }
 
 func (r *DockerRunner) containerOptions(cmd []string, opts RunOptions) client.ContainerCreateOptions {
+	// /work доступен для записи. Право запуска из него нужно для скомпилированного C-кода.
 	workDirMode := "noexec"
 	if opts.WorkDirExecutable {
 		workDirMode = "exec"
@@ -100,6 +107,7 @@ func (r *DockerRunner) containerOptions(cmd []string, opts RunOptions) client.Co
 		Config: &container.Config{
 			Cmd: cmd,
 		},
+		// Ограничения пользовательского контейнера применяет Docker.
 		HostConfig: &container.HostConfig{
 			NetworkMode:    "none",
 			ReadonlyRootfs: true,
@@ -123,6 +131,7 @@ func (r *DockerRunner) waitForExit(ctx context.Context, containerID string) (int
 		Condition: container.WaitConditionNotRunning,
 	})
 
+	// Docker сообщает об ошибке ожидания и о завершении программы по разным каналам.
 	select {
 	case waitErr := <-wait.Error:
 		return 0, waitErr
@@ -144,6 +153,7 @@ func (r *DockerRunner) readOutput(ctx context.Context, containerID string) (stri
 	}
 	defer logs.Close()
 
+	// StdCopy разделяет поток логов Docker обратно на stdout и stderr.
 	var stdout, stderr bytes.Buffer
 	if _, copyErr := stdcopy.StdCopy(&stdout, &stderr, logs); copyErr != nil {
 		return "", "", copyErr
