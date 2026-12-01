@@ -20,11 +20,14 @@ services:
       RABBITMQ_URL: "amqp://hw3:hw3-local@rabbitmq:5672/"
       DATABASE_URL: "postgres://dev:dev_local@postgres:5432/async_tasks?sslmode=disable"
       WORKER_TOKEN: "${WORKER_TOKEN:-local-test-token}"
+      REDIS_ADDR: "redis:6379"
     depends_on:
       rabbitmq:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+      redis:
+        condition: service_healthy
     healthcheck:
       test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8000/swagger/doc.json" ]
       interval: 2s

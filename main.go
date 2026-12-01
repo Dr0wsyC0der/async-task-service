@@ -12,10 +12,11 @@ import (
 	_ "github.com/Dr0wsyC0der/async-task-service/docs"
 	"github.com/Dr0wsyC0der/async-task-service/internal/handler"
 	"github.com/Dr0wsyC0der/async-task-service/internal/queue"
-	"github.com/Dr0wsyC0der/async-task-service/internal/repository/memory"
 	"github.com/Dr0wsyC0der/async-task-service/internal/repository/postgres"
+	"github.com/Dr0wsyC0der/async-task-service/internal/repository/redis"
 	"github.com/Dr0wsyC0der/async-task-service/internal/service"
 	"github.com/jackc/pgx/v5/pgxpool"
+	goredis "github.com/redis/go-redis/v9"
 	httpSwagger "github.com/swaggo/http-swagger"
 )
 
@@ -52,8 +53,26 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("ping PostgreSQL: %w", err)
 	}
-
 	log.Print("PostgreSQL connection ready")
+
+	redisAddr := os.Getenv("REDIS_ADDR")
+	if redisAddr == "" {
+		return errors.New("REDIS_ADDR is required")
+	}
+
+	redisClient := goredis.NewClient(&goredis.Options{
+		Addr:                  redisAddr,
+		ContextTimeoutEnabled: true,
+	})
+	defer redisClient.Close()
+
+	redisCtx, cancelRedis := context.WithTimeout(context.Background(), 5*time.Second)
+	err = redisClient.Ping(redisCtx).Err()
+	cancelRedis()
+	if err != nil {
+		return fmt.Errorf("ping Redis: %w", err)
+	}
+	log.Print("Redis connection ready")
 
 	publisher, err := queue.NewPublisher(os.Getenv("RABBITMQ_URL"), "code.tasks")
 	if err != nil {
@@ -61,7 +80,7 @@ func run() error {
 	}
 	taskRepo := postgres.NewTaskRepository(db)
 	userRepo := postgres.NewUserRepository(db)
-	sessionRepo := memory.NewSessionStorage()
+	sessionRepo := redis.NewSessionRepository(redisClient)
 
 	authService := service.NewAuthService(userRepo, sessionRepo)
 	taskService := service.NewTaskService(taskRepo, publisher)
