@@ -8,6 +8,7 @@ import requests
 BASE_URL = os.getenv("BASE_URL", "http://127.0.0.1:8000")
 
 
+# Один тестовый пользователь и его токен используются во всех тестах этого файла.
 @pytest.fixture(scope="module")
 def auth_headers():
     credentials = {
@@ -57,6 +58,7 @@ def test_task_status_and_result(auth_headers):
     status_url = f"{BASE_URL}/status/{task_id}"
     result_url = f"{BASE_URL}/result/{task_id}"
 
+    # POST /task возвращает ID сразу, поэтому ждём готовности отдельными запросами.
     deadline = time.monotonic() + 10
 
     while time.monotonic() < deadline:
@@ -110,6 +112,7 @@ def test_task_requires_payload(auth_headers):
     assert response.status_code == 400
 
 
+# Проверяем каждый защищённый маршрут без токена и с неизвестным токеном.
 @pytest.mark.parametrize(
     "headers",
     [{}, {"Authorization": "Bearer not-a-session-token"}],

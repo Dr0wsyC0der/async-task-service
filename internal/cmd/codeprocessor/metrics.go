@@ -13,6 +13,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
+// taskExecutionDuration собирает распределение времени выполнения отдельно для каждого транслятора.
 var taskExecutionDuration = promauto.NewHistogramVec(
 	prometheus.HistogramOpts{
 		Name: "codeprocessor_task_execution_duration_seconds",
@@ -21,6 +22,7 @@ var taskExecutionDuration = promauto.NewHistogramVec(
 	[]string{"translator"},
 )
 
+// startMetricsServer запускает отдельный HTTP-сервер для опроса воркера из Prometheus.
 func startMetricsServer() (*http.Server, error) {
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", promhttp.Handler())
@@ -35,6 +37,7 @@ func startMetricsServer() (*http.Server, error) {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
+	// Serve блокирует горутину, поэтому запускаем его параллельно с чтением очереди.
 	go func() {
 		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("serve metrics: %v", err)

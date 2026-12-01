@@ -9,6 +9,7 @@ import (
 	"github.com/Dr0wsyC0der/async-task-service/internal/service"
 )
 
+// AuthHandler преобразует запросы регистрации и входа в вызовы сервиса и HTTP-ответы.
 type AuthHandler struct {
 	service *service.AuthService
 }

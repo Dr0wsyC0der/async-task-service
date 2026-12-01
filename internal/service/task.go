@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 )
 
+// TaskPublisher позволяет сервису отправить задание, не работая напрямую с RabbitMQ.
 type TaskPublisher interface {
 	Publish(ctx context.Context, message queue.TaskMessage) error
 }
@@ -22,6 +23,7 @@ func NewTaskService(repo repository.TaskRepository, publ TaskPublisher) *TaskSer
 	return &TaskService{repo: repo, publ: publ}
 }
 
+// CreateTask сохраняет задачу и передаёт её воркеру через очередь.
 func (s *TaskService) CreateTask(ctx context.Context, code, language string) (domain.Task, error) {
 	task := domain.Task{
 		Code:     code,
@@ -34,12 +36,14 @@ func (s *TaskService) CreateTask(ctx context.Context, code, language string) (do
 		Language: task.Language,
 		TaskID:   task.ID,
 	}
+	// Сначала сохраняем задачу, чтобы воркер мог записать результат даже при быстром выполнении.
 	err := s.repo.Create(task)
 	if err != nil {
 		return domain.Task{}, err
 	}
 	err = s.publ.Publish(ctx, message)
 	if err != nil {
+		// Пробуем удалить запись, если публикация задания завершилась ошибкой.
 		s.repo.Delete(task.ID)
 		return domain.Task{}, err
 	}
@@ -54,6 +58,7 @@ func (s *TaskService) GetTaskStatus(id string) (domain.Status, error) {
 	return task.Status, nil
 }
 
+// GetTaskResult отличает пустой вывод готовой программы от задачи, которая ещё выполняется.
 func (s *TaskService) GetTaskResult(id string) (result string, ready bool, err error) {
 	task, err := s.repo.GetByID(id)
 	if err != nil {
@@ -65,6 +70,7 @@ func (s *TaskService) GetTaskResult(id string) (result string, ready bool, err e
 	return task.Result, true, nil
 }
 
+// CompleteTask записывает вывод и переводит задачу в статус ready.
 func (s *TaskService) CompleteTask(taskID, result string) error {
 	task, err := s.repo.GetByID(taskID)
 	if err != nil {

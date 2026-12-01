@@ -14,6 +14,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # Проверяем API вместе с очередью, хранилищами и воркером через Compose.
       - name: Run API integration tests
         run: make test
 

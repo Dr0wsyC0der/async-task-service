@@ -1,5 +1,6 @@
 package domain
 
+// Status показывает, ждём ли мы результат или он уже сохранён.
 type Status string
 
 const (
@@ -7,6 +8,7 @@ const (
 	StatusReady      Status = "ready"
 )
 
+// Task хранит исходный код, состояние задачи и вывод программы.
 type Task struct {
 	Code     string
 	Language string
