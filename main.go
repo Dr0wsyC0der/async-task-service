@@ -13,6 +13,7 @@ import (
 	"github.com/Dr0wsyC0der/async-task-service/internal/handler"
 	"github.com/Dr0wsyC0der/async-task-service/internal/queue"
 	"github.com/Dr0wsyC0der/async-task-service/internal/repository/memory"
+	"github.com/Dr0wsyC0der/async-task-service/internal/repository/postgres"
 	"github.com/Dr0wsyC0der/async-task-service/internal/service"
 	"github.com/jackc/pgx/v5/pgxpool"
 	httpSwagger "github.com/swaggo/http-swagger"
@@ -58,11 +59,12 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("open RabbitMQ publisher: %w", err)
 	}
-	memoryRepo := memory.NewTaskStorage()
-	userRepo := memory.NewUserStorage()
+	taskRepo := memory.NewTaskStorage()
+	userRepo := postgres.NewUserRepository(db)
 	sessionRepo := memory.NewSessionStorage()
+
 	authService := service.NewAuthService(userRepo, sessionRepo)
-	taskService := service.NewTaskService(memoryRepo, publisher)
+	taskService := service.NewTaskService(taskRepo, publisher)
 	taskHandler := handler.NewTaskHandler(taskService)
 	authHandler := handler.NewAuthHandler(authService)
 	mux := http.NewServeMux()
