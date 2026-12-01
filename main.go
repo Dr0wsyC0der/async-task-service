@@ -16,6 +16,7 @@ import (
 	"github.com/Dr0wsyC0der/async-task-service/internal/repository/redis"
 	"github.com/Dr0wsyC0der/async-task-service/internal/service"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	goredis "github.com/redis/go-redis/v9"
 	httpSwagger "github.com/swaggo/http-swagger"
 )
@@ -103,5 +104,6 @@ func run() error {
 	mux.HandleFunc("POST /register", authHandler.Register)
 	mux.HandleFunc("POST /login", authHandler.Login)
 	mux.Handle("/swagger/", httpSwagger.WrapHandler)
+	mux.Handle("GET /metrics", promhttp.Handler())
 	return http.ListenAndServe(":8000", mux)
 }

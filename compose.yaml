@@ -100,5 +100,11 @@ services:
       interval: 3s
       timeout: 2s
       retries: 10
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
 volumes:
   postgres_data:
