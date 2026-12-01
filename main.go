@@ -59,7 +59,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("open RabbitMQ publisher: %w", err)
 	}
-	taskRepo := memory.NewTaskStorage()
+	taskRepo := postgres.NewTaskRepository(db)
 	userRepo := postgres.NewUserRepository(db)
 	sessionRepo := memory.NewSessionStorage()
 
