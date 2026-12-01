@@ -65,6 +65,12 @@ func run() error {
 		return err
 	}
 
+	metricsServer, err := startMetricsServer()
+	if err != nil {
+		return err
+	}
+	defer metricsServer.Close()
+
 	for delivery := range deliveries {
 		if err := processDelivery(ctx, delivery, dockerRunner, httpClient, commitURL, workerToken); err != nil {
 			return err
@@ -129,6 +135,8 @@ func executeTask(ctx context.Context, dockerRunner *runner.DockerRunner, message
 	var result runner.RunResult
 	var err error
 
+	startedAt := time.Now()
+
 	switch message.Language {
 	case "python":
 		result, err = languages.RunPython(ctx, dockerRunner, message.Code)
@@ -137,6 +145,9 @@ func executeTask(ctx context.Context, dockerRunner *runner.DockerRunner, message
 	default:
 		return fmt.Sprintf("unsupported language: %q", message.Language), nil
 	}
+
+	elapsed := time.Since(startedAt).Seconds()
+	taskExecutionDuration.WithLabelValues(message.Language).Observe(elapsed)
 
 	if err != nil {
 		return "", fmt.Errorf("run %s task %s: %w", message.Language, message.TaskID, err)
