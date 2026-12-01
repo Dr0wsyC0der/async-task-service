@@ -1,0 +1,102 @@
+{
+  "panels": [
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "hw4-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "hw4-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "codeprocessor_task_execution_duration_seconds_sum{job=\"worker\"} / codeprocessor_task_execution_duration_seconds_count{job=\"worker\"}",
+          "instant": false,
+          "legendFormat": "{{translator}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Средняя длительность с запуска воркера",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "hw4-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 10
+      },
+      "id": 2,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "hw4-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "codeprocessor_task_execution_duration_seconds_count{job=\"worker\"}",
+          "instant": false,
+          "legendFormat": "{{translator}}",
+          "range": true,
+          "refId": "B"
+        }
+      ],
+      "title": "Число замеров с запуска воркера",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "10s",
+  "schemaVersion": 41,
+  "tags": [
+    "HW4"
+  ],
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "title": "CodeProcessor",
+  "uid": "hw4-codeprocessor",
+  "version": 0
+}

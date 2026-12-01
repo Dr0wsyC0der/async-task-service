@@ -1,17 +1,31 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"time"
 
 	_ "github.com/Dr0wsyC0der/async-task-service/docs"
 	"github.com/Dr0wsyC0der/async-task-service/internal/handler"
 	"github.com/Dr0wsyC0der/async-task-service/internal/queue"
-	"github.com/Dr0wsyC0der/async-task-service/internal/repository/memory"
+	"github.com/Dr0wsyC0der/async-task-service/internal/repository/postgres"
+	"github.com/Dr0wsyC0der/async-task-service/internal/repository/redis"
 	"github.com/Dr0wsyC0der/async-task-service/internal/service"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+	goredis "github.com/redis/go-redis/v9"
 	httpSwagger "github.com/swaggo/http-swagger"
 )
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatalf("run: %v", err)
+	}
+}
 
 // @title           Code Execution Service API
 // @version         1.0
@@ -22,16 +36,55 @@ import (
 // @in header
 // @name Authorization
 // @description Enter Bearer followed by a space and the session token from POST /login.
-func main() {
+func run() error {
+	databaseURL := os.Getenv("DATABASE_URL")
+	if databaseURL == "" {
+		return errors.New("DATABASE_URL is required")
+	}
+
+	db, err := pgxpool.New(context.Background(), databaseURL)
+	if err != nil {
+		return fmt.Errorf("create PostgreSQL pool: %w", err)
+	}
+	defer db.Close()
+
+	pingCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	err = db.Ping(pingCtx)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("ping PostgreSQL: %w", err)
+	}
+	log.Print("PostgreSQL connection ready")
+
+	redisAddr := os.Getenv("REDIS_ADDR")
+	if redisAddr == "" {
+		return errors.New("REDIS_ADDR is required")
+	}
+
+	redisClient := goredis.NewClient(&goredis.Options{
+		Addr:                  redisAddr,
+		ContextTimeoutEnabled: true,
+	})
+	defer redisClient.Close()
+
+	redisCtx, cancelRedis := context.WithTimeout(context.Background(), 5*time.Second)
+	err = redisClient.Ping(redisCtx).Err()
+	cancelRedis()
+	if err != nil {
+		return fmt.Errorf("ping Redis: %w", err)
+	}
+	log.Print("Redis connection ready")
+
 	publisher, err := queue.NewPublisher(os.Getenv("RABBITMQ_URL"), "code.tasks")
 	if err != nil {
-		log.Fatalf("open RabbitMQ publisher: %v", err)
+		return fmt.Errorf("open RabbitMQ publisher: %w", err)
 	}
-	memoryRepo := memory.NewTaskStorage()
-	userRepo := memory.NewUserStorage()
-	sessionRepo := memory.NewSessionStorage()
+	taskRepo := postgres.NewTaskRepository(db)
+	userRepo := postgres.NewUserRepository(db)
+	sessionRepo := redis.NewSessionRepository(redisClient)
+
 	authService := service.NewAuthService(userRepo, sessionRepo)
-	taskService := service.NewTaskService(memoryRepo, publisher)
+	taskService := service.NewTaskService(taskRepo, publisher)
 	taskHandler := handler.NewTaskHandler(taskService)
 	authHandler := handler.NewAuthHandler(authService)
 	mux := http.NewServeMux()
@@ -51,5 +104,6 @@ func main() {
 	mux.HandleFunc("POST /register", authHandler.Register)
 	mux.HandleFunc("POST /login", authHandler.Login)
 	mux.Handle("/swagger/", httpSwagger.WrapHandler)
-	log.Fatal(http.ListenAndServe(":8000", mux))
+	mux.Handle("GET /metrics", promhttp.Handler())
+	return http.ListenAndServe(":8000", mux)
 }
