@@ -50,6 +50,14 @@ func main() {
 	)
 	mux.HandleFunc("POST /register", authHandler.Register)
 	mux.HandleFunc("POST /login", authHandler.Login)
+	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, r *http.Request) {
+		if err := publisher.Ready(); err != nil {
+			http.Error(w, "not ready", http.StatusServiceUnavailable)
+			return
+		}
+
+		w.WriteHeader(http.StatusOK)
+	})
 	mux.Handle("/swagger/", httpSwagger.WrapHandler)
 	log.Fatal(http.ListenAndServe(":8000", mux))
 }
