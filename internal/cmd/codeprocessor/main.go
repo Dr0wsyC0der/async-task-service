@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -15,6 +16,8 @@ import (
 	"github.com/Dr0wsyC0der/async-task-service/internal/runner"
 	amqp "github.com/rabbitmq/amqp091-go"
 )
+
+var errCommitTemporary = errors.New("temporary commit failure")
 
 func main() {
 	if err := run(); err != nil {
@@ -97,9 +100,19 @@ func commitResult(ctx context.Context, client *http.Client, commitURL, token, ta
 
 	resp, err := client.Do(req)
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("%w: %w", errCommitTemporary, err)
+		}
 		return err
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode >= 500 && resp.StatusCode < 600 {
+		return fmt.Errorf("%w: %s", errCommitTemporary, resp.Status)
+	}
 
 	if resp.StatusCode != http.StatusNoContent {
 		return fmt.Errorf("commit returned %s", resp.Status)
@@ -116,13 +129,31 @@ func processDelivery(ctx context.Context, delivery amqp.Delivery, dockerRunner *
 	}
 	log.Printf("received task %s", message.TaskID)
 	output, err := executeTask(ctx, dockerRunner, message)
-	if err != nil {
+	if errors.Is(err, context.DeadlineExceeded) {
+		output = "execution timed out"
+	} else if err != nil {
 		return err
 	}
-	if err := commitResult(ctx, httpClient, commitURL, workerToken, message.TaskID, output); err != nil {
-		return fmt.Errorf("commit task %s: %w", message.TaskID, err)
+	const maxCommitAttempts = 3
+
+	for attempt := 1; attempt <= maxCommitAttempts; attempt++ {
+		err = commitResult(ctx, httpClient, commitURL, workerToken, message.TaskID, output)
+		if err == nil {
+			return delivery.Ack(false)
+		}
+
+		if !errors.Is(err, errCommitTemporary) || attempt == maxCommitAttempts {
+			break
+		}
+
+		select {
+		case <-time.After(time.Second):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
-	return delivery.Ack(false)
+
+	return fmt.Errorf("commit task %s: %w", message.TaskID, err)
 }
 
 func executeTask(ctx context.Context, dockerRunner *runner.DockerRunner, message queue.TaskMessage) (string, error) {
