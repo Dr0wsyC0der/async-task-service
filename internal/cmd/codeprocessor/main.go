@@ -179,6 +179,9 @@ func executeWithRetry(ctx context.Context, dockerRunner *runner.DockerRunner, me
 		if errors.Is(err, context.DeadlineExceeded) {
 			return "execution timed out"
 		}
+		if errors.Is(err, runner.ErrOutputLimit) {
+			return "output limit exceeded (1 MiB)"
+		}
 		log.Printf("task %s: runner attempt %d: %v", message.TaskID, attempt, err)
 		if attempt == maxAttempts {
 			break
