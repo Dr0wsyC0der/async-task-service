@@ -2,10 +2,18 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
+	"strings"
 
 	"github.com/Dr0wsyC0der/async-task-service/internal/domain"
 	"github.com/Dr0wsyC0der/async-task-service/internal/service"
+)
+
+const (
+	maxCodeBytes = 64 * 1024
+	maxBodyBytes = 512 * 1024
 )
 
 type CreateTaskRequest struct {
@@ -42,13 +50,42 @@ func NewTaskHandler(service *service.TaskService) *TaskHandler {
 // @Param        request body CreateTaskRequest true "Task data"
 // @Success      201 {object} CreateTaskResponse
 // @Failure      400 {string} string "Invalid request"
+// @Failure 	 413 {string} string "Request body or source code is too large"
 // @Failure      500 {string} string "Internal server error"
 // @Router       /task [post]
 func (h *TaskHandler) CreateTask(w http.ResponseWriter, r *http.Request) {
-	var req CreateTaskRequest
-	err := json.NewDecoder(r.Body).Decode(&req)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		var sizeErr *http.MaxBytesError
+		if errors.As(err, &sizeErr) {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "cannot read request body", http.StatusBadRequest)
+		return
+	}
+
+	var req CreateTaskRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		http.Error(w, "invalid JSON", http.StatusBadRequest)
+		return
+	}
+
+	if len(req.Code) > maxCodeBytes {
+		http.Error(w, "code too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+
+	if strings.TrimSpace(req.Code) == "" {
+		http.Error(w, "code cannot be empty", http.StatusBadRequest)
+		return
+	}
+
+	switch req.Language {
+	case "python", "gcc", "clang":
+		// норм
+	default:
+		http.Error(w, "unsupported language", http.StatusBadRequest)
 		return
 	}
 
