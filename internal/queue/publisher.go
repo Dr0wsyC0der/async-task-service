@@ -53,6 +53,14 @@ func (p *Publisher) Close() error {
 }
 
 func (p *Publisher) Publish(ctx context.Context, message TaskMessage) error {
+	return p.publish(ctx, message)
+}
+
+func (p *Publisher) PublishResult(ctx context.Context, message ResultMessage) error {
+	return p.publish(ctx, message)
+}
+
+func (p *Publisher) publish(ctx context.Context, message any) error {
 	payload, err := json.Marshal(message)
 	if err != nil {
 		return err
@@ -68,14 +76,17 @@ func (p *Publisher) Publish(ctx context.Context, message TaskMessage) error {
 		return err
 	}
 
+	// mandatory возвращает сообщение, если очередь исчезла до публикации.
+	returned := ch.NotifyReturn(make(chan amqp.Return, 1))
 	confirmation, err := ch.PublishWithDeferredConfirmWithContext(ctx,
 		"",
 		p.queueName,
-		false,
+		true,
 		false,
 		amqp.Publishing{
-			ContentType: "application/json",
-			Body:        payload,
+			ContentType:  "application/json",
+			DeliveryMode: amqp.Persistent,
+			Body:         payload,
 		})
 
 	if err != nil {
@@ -88,6 +99,14 @@ func (p *Publisher) Publish(ctx context.Context, message TaskMessage) error {
 	}
 	if !acked {
 		return errors.New("RabbitMQ did not acknowledge the message")
+	}
+	// RabbitMQ отправляет возврат до подтверждения публикации.
+	select {
+	case _, ok := <-returned:
+		if ok {
+			return errors.New("RabbitMQ could not route the message")
+		}
+	default:
 	}
 	return nil
 }
