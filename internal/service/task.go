@@ -66,14 +66,5 @@ func (s *TaskService) GetTaskResult(id string) (result string, ready bool, err e
 }
 
 func (s *TaskService) CompleteTask(taskID, result string) error {
-	task, err := s.repo.GetByID(taskID)
-	if err != nil {
-		return err
-	}
-
-	task.Result = result
-	task.Status = domain.StatusReady
-
-	return s.repo.Update(task)
-
+	return s.repo.Complete(taskID, result)
 }
