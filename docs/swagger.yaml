@@ -144,6 +144,10 @@ paths:
           description: Task not found
           schema:
             type: string
+        "500":
+          description: Internal server error
+          schema:
+            type: string
       security:
       - BearerAuth: []
       summary: Get task result
@@ -171,6 +175,10 @@ paths:
             type: string
         "404":
           description: Task not found
+          schema:
+            type: string
+        "500":
+          description: Internal server error
           schema:
             type: string
       security:

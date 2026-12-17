@@ -2,7 +2,10 @@ package domain
 
 import "errors"
 
-var ErrUserAlreadyExists = errors.New("user already exist")
+var (
+	ErrUserAlreadyExists = errors.New("user already exists")
+	ErrUserNotFound      = errors.New("user not found")
+)
 
 type User struct {
 	ID           string

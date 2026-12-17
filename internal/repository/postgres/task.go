@@ -2,10 +2,12 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/Dr0wsyC0der/async-task-service/internal/domain"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -65,6 +67,11 @@ func (r *TaskRepository) GetByID(id string) (domain.Task, error) {
 		&status,
 		&result,
 	)
+
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Task{}, domain.ErrTaskNotFound
+	}
+
 	if err != nil {
 		return domain.Task{}, fmt.Errorf("get task by ID: %w", err)
 	}
@@ -92,7 +99,7 @@ func (r *TaskRepository) Complete(id, result string) error {
 		return fmt.Errorf("complete task: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("task with ID %s not found", id)
+		return domain.ErrTaskNotFound
 	}
 	return nil
 }

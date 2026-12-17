@@ -1,6 +1,10 @@
 package domain
 
+import "errors"
+
 type Status string
+
+var ErrTaskNotFound = errors.New("task not found")
 
 const (
 	StatusInProgress Status = "in_progress"
