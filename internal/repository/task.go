@@ -7,5 +7,6 @@ import (
 type TaskRepository interface {
 	Create(task domain.Task) error
 	GetByID(id string) (domain.Task, error)
-	Update(task domain.Task) error
+	Complete(id, result string) error
+	Delete(id string) error
 }

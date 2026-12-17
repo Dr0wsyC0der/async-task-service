@@ -264,6 +264,12 @@ const docTemplate = `{
                         "schema": {
                             "type": "string"
                         }
+                    },
+                    "503": {
+                        "description": "Service temporarily unavailable",
+                        "schema": {
+                            "type": "string"
+                        }
                     }
                 }
             }

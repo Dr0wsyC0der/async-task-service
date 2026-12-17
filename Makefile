@@ -1,0 +1,13 @@
+DOCKER ?= docker
+
+.PHONY: up test down
+
+up:
+	$(DOCKER) build -t async-code-runner:dev ./runner
+	$(DOCKER) compose up -d --build --wait
+
+test: up
+	$(DOCKER) compose run --rm tests
+
+down:
+	$(DOCKER) compose down

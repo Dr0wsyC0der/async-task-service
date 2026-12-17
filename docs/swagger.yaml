@@ -209,6 +209,10 @@ paths:
           description: Internal server error
           schema:
             type: string
+        "503":
+          description: Service temporarily unavailable
+          schema:
+            type: string
       security:
       - BearerAuth: []
       summary: Create a new task

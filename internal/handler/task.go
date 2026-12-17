@@ -2,9 +2,12 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
+	"log"
 	"net/http"
 
 	"github.com/Dr0wsyC0der/async-task-service/internal/domain"
+	"github.com/Dr0wsyC0der/async-task-service/internal/queue"
 	"github.com/Dr0wsyC0der/async-task-service/internal/service"
 )
 
@@ -15,6 +18,11 @@ type CreateTaskRequest struct {
 
 type CreateTaskResponse struct {
 	ID string `json:"task_id"`
+}
+
+type CommitTaskRequest struct {
+	TaskID string `json:"task_id"`
+	Result string `json:"result"`
 }
 
 type TaskStatusResponse struct {
@@ -45,6 +53,7 @@ func NewTaskHandler(service *service.TaskService) *TaskHandler {
 // @Failure      400 {string} string "Invalid request"
 // @Failure      401 {string} string "Missing or invalid session token"
 // @Failure      500 {string} string "Internal server error"
+// @Failure      503 {string} string "Service temporarily unavailable"
 // @Router       /task [post]
 func (h *TaskHandler) CreateTask(w http.ResponseWriter, r *http.Request) {
 	var req CreateTaskRequest
@@ -54,9 +63,20 @@ func (h *TaskHandler) CreateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	task, err := h.service.CreateTask(req.Code, req.Language)
+	task, err := h.service.CreateTask(r.Context(), req.Code, req.Language)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		log.Printf("create task: %v", err)
+
+		if errors.Is(err, queue.ErrBrokerUnavailable) {
+			http.Error(
+				w,
+				"service temporarily unavailable",
+				http.StatusServiceUnavailable,
+			)
+			return
+		}
+
+		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
 
@@ -104,17 +124,38 @@ func (h *TaskHandler) GetTaskStatus(w http.ResponseWriter, r *http.Request) {
 // @Router       /result/{task_id} [get]
 func (h *TaskHandler) GetTaskResult(w http.ResponseWriter, r *http.Request) {
 	taskID := r.PathValue("task_id")
-	result, err := h.service.GetTaskResult(taskID)
+	result, ready, err := h.service.GetTaskResult(taskID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	if result == "" {
+	if !ready {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
 	resp := TaskResultResponse{Result: result}
 	json.NewEncoder(w).Encode(resp)
+}
+
+func (h *TaskHandler) CommitTask(w http.ResponseWriter, r *http.Request) {
+	var req CommitTaskRequest
+	err := json.NewDecoder(r.Body).Decode(&req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	if req.TaskID == "" {
+		http.Error(w, "task_id is required", http.StatusBadRequest)
+		return
+	}
+
+	err = h.service.CompleteTask(req.TaskID, req.Result)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

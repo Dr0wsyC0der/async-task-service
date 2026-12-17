@@ -36,14 +36,31 @@ func (s *TaskStorage) GetByID(id string) (domain.Task, error) {
 	return task, nil
 }
 
-func (s *TaskStorage) Update(task domain.Task) error {
+func (s *TaskStorage) Complete(id, result string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, exists := s.tasks[task.ID]
+
+	task, exists := s.tasks[id]
 	if !exists {
-		return fmt.Errorf("task with ID %s not found", task.ID)
+		return fmt.Errorf("task with ID %s not found", id)
 	}
-	s.tasks[task.ID] = task
+
+	if task.Status == domain.StatusReady {
+		return nil
+	}
+
+	task.Result = result
+	task.Status = domain.StatusReady
+
+	s.tasks[id] = task
+
+	return nil
+}
+
+func (s *TaskStorage) Delete(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.tasks, id)
 	return nil
 }
 
