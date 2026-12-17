@@ -1,9 +1,9 @@
 package runner
 
 import (
-	"bytes"
 	"context"
 	"errors"
+	"io"
 	"time"
 
 	"github.com/moby/moby/api/pkg/stdcopy"
@@ -68,16 +68,36 @@ func (r *DockerRunner) Run(ctx context.Context, cmd []string, opts RunOptions) (
 		}
 	}()
 
+	stream, err := r.cli.ContainerAttach(
+		runCtx,
+		created.ID,
+		client.ContainerAttachOptions{
+			Stream: true,
+			Stdout: true,
+			Stderr: true,
+		},
+	)
+	if err != nil {
+		return RunResult{}, err
+	}
+	defer stream.Close()
+
+	stop := context.AfterFunc(runCtx, stream.Close)
+	defer stop()
+
 	if _, startErr := r.cli.ContainerStart(runCtx, created.ID, client.ContainerStartOptions{}); startErr != nil {
 		return RunResult{}, startErr
 	}
 
-	exitCode, err := r.waitForExit(runCtx, created.ID)
+	stdout, stderr, err := readOutput(stream.Reader)
+	if runCtx.Err() != nil {
+		return RunResult{}, runCtx.Err()
+	}
 	if err != nil {
 		return RunResult{}, err
 	}
 
-	stdout, stderr, err := r.readOutput(runCtx, created.ID)
+	exitCode, err := r.waitForExit(runCtx, created.ID)
 	if err != nil {
 		return RunResult{}, err
 	}
@@ -103,6 +123,9 @@ func (r *DockerRunner) containerOptions(cmd []string, opts RunOptions) client.Co
 		HostConfig: &container.HostConfig{
 			NetworkMode:    "none",
 			ReadonlyRootfs: true,
+			LogConfig: container.LogConfig{
+				Type: "none",
+			},
 			Tmpfs: map[string]string{
 				"/work": "rw,nosuid,nodev," + workDirMode + ",size=16m,mode=0700,uid=10001,gid=10001",
 			},
@@ -134,20 +157,20 @@ func (r *DockerRunner) waitForExit(ctx context.Context, containerID string) (int
 	}
 }
 
-func (r *DockerRunner) readOutput(ctx context.Context, containerID string) (string, string, error) {
-	logs, logsErr := r.cli.ContainerLogs(ctx, containerID, client.ContainerLogsOptions{
-		ShowStdout: true,
-		ShowStderr: true,
-	})
-	if logsErr != nil {
-		return "", "", logsErr
-	}
-	defer logs.Close()
+func readOutput(logs io.Reader) (string, string, error) {
+	remaining := maxOutputBytes
 
-	var stdout, stderr bytes.Buffer
-	if _, copyErr := stdcopy.StdCopy(&stdout, &stderr, logs); copyErr != nil {
-		return "", "", copyErr
+	stdout := limitedBuffer{
+		remaining: &remaining,
 	}
 
-	return stdout.String(), stderr.String(), nil
+	stderr := limitedBuffer{
+		remaining: &remaining,
+	}
+
+	if _, err := stdcopy.StdCopy(&stdout, &stderr, logs); err != nil {
+		return "", "", err
+	}
+
+	return stdout.buffer.String(), stderr.buffer.String(), nil
 }

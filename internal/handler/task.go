@@ -2,9 +2,12 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
+	"log"
 	"net/http"
 
 	"github.com/Dr0wsyC0der/async-task-service/internal/domain"
+	"github.com/Dr0wsyC0der/async-task-service/internal/queue"
 	"github.com/Dr0wsyC0der/async-task-service/internal/service"
 )
 
@@ -50,6 +53,7 @@ func NewTaskHandler(service *service.TaskService) *TaskHandler {
 // @Failure      400 {string} string "Invalid request"
 // @Failure      401 {string} string "Missing or invalid session token"
 // @Failure      500 {string} string "Internal server error"
+// @Failure      503 {string} string "Service temporarily unavailable"
 // @Router       /task [post]
 func (h *TaskHandler) CreateTask(w http.ResponseWriter, r *http.Request) {
 	var req CreateTaskRequest
@@ -61,7 +65,18 @@ func (h *TaskHandler) CreateTask(w http.ResponseWriter, r *http.Request) {
 
 	task, err := h.service.CreateTask(r.Context(), req.Code, req.Language)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		log.Printf("create task: %v", err)
+
+		if errors.Is(err, queue.ErrBrokerUnavailable) {
+			http.Error(
+				w,
+				"service temporarily unavailable",
+				http.StatusServiceUnavailable,
+			)
+			return
+		}
+
+		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
 

@@ -85,6 +85,7 @@ func run() error {
 
 	authService := service.NewAuthService(userRepo, sessionRepo)
 	taskService := service.NewTaskService(taskRepo, publisher)
+	go taskService.RunRetryLoop(context.Background())
 	taskHandler := handler.NewTaskHandler(taskService)
 	authHandler := handler.NewAuthHandler(authService)
 	mux := http.NewServeMux()
@@ -103,6 +104,14 @@ func run() error {
 	)
 	mux.HandleFunc("POST /register", authHandler.Register)
 	mux.HandleFunc("POST /login", authHandler.Login)
+	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, r *http.Request) {
+		if err := publisher.Ready(); err != nil {
+			http.Error(w, "not ready", http.StatusServiceUnavailable)
+			return
+		}
+
+		w.WriteHeader(http.StatusOK)
+	})
 	mux.Handle("/swagger/", httpSwagger.WrapHandler)
 	mux.Handle("GET /metrics", promhttp.Handler())
 	return http.ListenAndServe(":8000", mux)

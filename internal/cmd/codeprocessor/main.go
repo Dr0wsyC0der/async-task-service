@@ -1,9 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -16,14 +16,27 @@ import (
 	amqp "github.com/rabbitmq/amqp091-go"
 )
 
+const resultQueue = "code.results"
+
 func main() {
-	if err := run(); err != nil {
-		log.Fatal(err)
+	metricsServer, err := startMetricsServer()
+	if err != nil {
+		log.Fatalf("start metrics server: %v", err)
+	}
+	defer metricsServer.Close()
+
+	// После потери канала заново открываем соединения и подписки на обе очереди.
+	for {
+		if err := run(); err != nil {
+			log.Printf("worker stopped: %v; restarting in 3s", err)
+		}
+		time.Sleep(3 * time.Second)
 	}
 }
 
 func run() error {
-	conn, err := amqp.Dial(os.Getenv("RABBITMQ_URL"))
+	brokerURL := os.Getenv("RABBITMQ_URL")
+	conn, err := amqp.Dial(brokerURL)
 	if err != nil {
 		return err
 	}
@@ -49,71 +62,96 @@ func run() error {
 		return err
 	}
 
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	dockerRunner, err := runner.NewDockerRunner(ctx, "async-code-runner:dev")
 	if err != nil {
 		return fmt.Errorf("initialize Docker runner: %w", err)
 	}
 	defer dockerRunner.Close()
 
-	httpClient := &http.Client{Timeout: 5 * time.Second}
+	resultPublisher, err := queue.NewPublisher(brokerURL, resultQueue)
+	if err != nil {
+		return fmt.Errorf("create result publisher: %w", err)
+	}
+	defer resultPublisher.Close()
+
+	failedPublisher, err := queue.NewPublisher(brokerURL, resultQueue+".failed")
+	if err != nil {
+		return fmt.Errorf("create failed result publisher: %w", err)
+	}
+	defer failedPublisher.Close()
+
+	resultChannel, err := conn.Channel()
+	if err != nil {
+		return err
+	}
+	defer resultChannel.Close()
+
+	resultDeliveries, err := subscribe(resultChannel, resultQueue)
+	if err != nil {
+		return err
+	}
+
+	deliveries, err := subscribe(ch, q.Name)
+	if err != nil {
+		return err
+	}
+
+	client := &http.Client{Timeout: 5 * time.Second}
 	commitURL := os.Getenv("API_COMMIT_URL")
-	workerToken := os.Getenv("WORKER_TOKEN")
+	token := os.Getenv("WORKER_TOKEN")
 
-	deliveries, err := ch.Consume(q.Name, "", false, false, false, false, nil)
-	if err != nil {
-		return err
+	// Пока API принимает результат, первая горутина уже может запускать следующую программу.
+	done := make(chan error, 2)
+	go func() {
+		done <- consume(ctx, deliveries, func(d amqp.Delivery) error {
+			return processDelivery(ctx, d, dockerRunner, resultPublisher)
+		})
+	}()
+	go func() {
+		done <- consume(ctx, resultDeliveries, func(d amqp.Delivery) error {
+			return processResult(ctx, d, client, commitURL, token, failedPublisher)
+		})
+	}()
+
+	// Если один канал закрылся, останавливаем второй обработчик до закрытия его ресурсов.
+	err = <-done
+	cancel()
+	<-done
+	return err
+}
+
+func subscribe(ch *amqp.Channel, name string) (<-chan amqp.Delivery, error) {
+	// Каждый обработчик получает по одному неподтверждённому сообщению.
+	if err := ch.Qos(1, 0, false); err != nil {
+		return nil, err
 	}
+	return ch.Consume(name, "", false, false, false, false, nil)
+}
 
-	metricsServer, err := startMetricsServer()
-	if err != nil {
-		return err
-	}
-	defer metricsServer.Close()
-
-	for delivery := range deliveries {
-		if err := processDelivery(ctx, delivery, dockerRunner, httpClient, commitURL, workerToken); err != nil {
-			return err
+func consume(ctx context.Context, deliveries <-chan amqp.Delivery, handle func(amqp.Delivery) error) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case delivery, ok := <-deliveries:
+			if !ok {
+				return errors.New("RabbitMQ delivery channel closed")
+			}
+			if err := handle(delivery); err != nil {
+				return err
+			}
 		}
 	}
-
-	return nil
 }
 
-func commitResult(ctx context.Context, client *http.Client, commitURL, token, taskID, output string) error {
-	payload := struct {
-		TaskID string `json:"task_id"`
-		Result string `json:"result"`
-	}{
-		TaskID: taskID,
-		Result: output,
-	}
-
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, commitURL, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusNoContent {
-		return fmt.Errorf("commit returned %s", resp.Status)
-	}
-	return nil
-}
-
-func processDelivery(ctx context.Context, delivery amqp.Delivery, dockerRunner *runner.DockerRunner, httpClient *http.Client, commitURL, workerToken string) error {
+func processDelivery(
+	ctx context.Context,
+	delivery amqp.Delivery,
+	dockerRunner *runner.DockerRunner,
+	resultPublisher *queue.Publisher,
+) error {
 	var message queue.TaskMessage
 
 	if err := json.Unmarshal(delivery.Body, &message); err != nil || message.TaskID == "" {
@@ -121,14 +159,46 @@ func processDelivery(ctx context.Context, delivery amqp.Delivery, dockerRunner *
 		return delivery.Nack(false, false)
 	}
 	log.Printf("received task %s", message.TaskID)
-	output, err := executeTask(ctx, dockerRunner, message)
-	if err != nil {
-		return err
+	output := executeWithRetry(ctx, dockerRunner, message)
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
-	if err := commitResult(ctx, httpClient, commitURL, workerToken, message.TaskID, output); err != nil {
-		return fmt.Errorf("commit task %s: %w", message.TaskID, err)
+	result := queue.ResultMessage{
+		TaskID: message.TaskID,
+		Result: output,
 	}
-	return delivery.Ack(false)
+
+	return publishAndAck(ctx, delivery, resultPublisher, result)
+}
+
+func executeWithRetry(ctx context.Context, dockerRunner *runner.DockerRunner, message queue.TaskMessage) string {
+	const maxAttempts = 3
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		output, err := executeTask(ctx, dockerRunner, message)
+		if err == nil {
+			return output
+		}
+		if ctx.Err() != nil {
+			return ""
+		}
+		// Превышение лимита времени завершает задачу. Повторяем только сбой раннера.
+		if errors.Is(err, context.DeadlineExceeded) {
+			return "execution timed out"
+		}
+		if errors.Is(err, runner.ErrOutputLimit) {
+			return "output limit exceeded (1 MiB)"
+		}
+		log.Printf("task %s: runner attempt %d: %v", message.TaskID, attempt, err)
+		if attempt == maxAttempts {
+			break
+		}
+		select {
+		case <-time.After(time.Second):
+		case <-ctx.Done():
+			return ""
+		}
+	}
+	return "code execution failed: runner unavailable"
 }
 
 func executeTask(ctx context.Context, dockerRunner *runner.DockerRunner, message queue.TaskMessage) (string, error) {
@@ -153,7 +223,6 @@ func executeTask(ctx context.Context, dockerRunner *runner.DockerRunner, message
 		return "", fmt.Errorf("run %s task %s: %w", message.Language, message.TaskID, err)
 	}
 
-	log.Printf("task %s: exit=%d stdout=%q stderr=%q",
-		message.TaskID, result.ExitCode, result.Stdout, result.Stderr)
+	log.Printf("task %s: exit=%d", message.TaskID, result.ExitCode)
 	return result.Stdout + result.Stderr, nil
 }

@@ -75,33 +75,24 @@ func (r *TaskRepository) GetByID(id string) (domain.Task, error) {
 	return task, nil
 }
 
-func (r *TaskRepository) Update(task domain.Task) error {
+func (r *TaskRepository) Complete(id, result string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
+	// При повторной доставке сохраняем первый результат в том же атомарном UPDATE.
 	const query = `
 		UPDATE tasks
-		SET code = $1,
-		language = $2,
-		status = $3,
-		result = $4
-		WHERE id = $5
+		SET status = $1,
+		    result = CASE WHEN status = $1 THEN result ELSE $2 END
+		WHERE id = $3
 	`
 
-	tag, err := r.pool.Exec(
-		ctx,
-		query,
-		[]byte(task.Code),
-		task.Language,
-		string(task.Status),
-		[]byte(task.Result),
-		task.ID,
-	)
+	tag, err := r.pool.Exec(ctx, query, string(domain.StatusReady), []byte(result), id)
 	if err != nil {
-		return fmt.Errorf("update task: %w", err)
+		return fmt.Errorf("complete task: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("task with ID %s not found", task.ID)
+		return fmt.Errorf("task with ID %s not found", id)
 	}
 	return nil
 }
