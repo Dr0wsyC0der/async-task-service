@@ -19,6 +19,12 @@ import (
 const resultQueue = "code.results"
 
 func main() {
+	metricsServer, err := startMetricsServer()
+	if err != nil {
+		log.Fatalf("start metrics server: %v", err)
+	}
+	defer metricsServer.Close()
+
 	// После потери канала заново открываем соединения и подписки на обе очереди.
 	for {
 		if err := run(); err != nil {
@@ -199,6 +205,8 @@ func executeTask(ctx context.Context, dockerRunner *runner.DockerRunner, message
 	var result runner.RunResult
 	var err error
 
+	startedAt := time.Now()
+
 	switch message.Language {
 	case "python":
 		result, err = languages.RunPython(ctx, dockerRunner, message.Code)
@@ -207,6 +215,9 @@ func executeTask(ctx context.Context, dockerRunner *runner.DockerRunner, message
 	default:
 		return fmt.Sprintf("unsupported language: %q", message.Language), nil
 	}
+
+	elapsed := time.Since(startedAt).Seconds()
+	taskExecutionDuration.WithLabelValues(message.Language).Observe(elapsed)
 
 	if err != nil {
 		return "", fmt.Errorf("run %s task %s: %w", message.Language, message.TaskID, err)

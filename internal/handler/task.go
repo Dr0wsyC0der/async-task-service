@@ -96,12 +96,13 @@ func (h *TaskHandler) CreateTask(w http.ResponseWriter, r *http.Request) {
 // @Success      200 {object} TaskStatusResponse
 // @Failure      401 {string} string "Missing or invalid session token"
 // @Failure      404 {string} string "Task not found"
+// @Failure      500 {string} string "Internal server error"
 // @Router       /status/{task_id} [get]
 func (h *TaskHandler) GetTaskStatus(w http.ResponseWriter, r *http.Request) {
 	taskID := r.PathValue("task_id")
 	status, err := h.service.GetTaskStatus(taskID)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
+		writeTaskError(w, err)
 		return
 	}
 	resp := TaskStatusResponse{Status: status}
@@ -121,12 +122,13 @@ func (h *TaskHandler) GetTaskStatus(w http.ResponseWriter, r *http.Request) {
 // @Success      202 "Task is still processing"
 // @Failure      401 {string} string "Missing or invalid session token"
 // @Failure      404 {string} string "Task not found"
+// @Failure      500 {string} string "Internal server error"
 // @Router       /result/{task_id} [get]
 func (h *TaskHandler) GetTaskResult(w http.ResponseWriter, r *http.Request) {
 	taskID := r.PathValue("task_id")
 	result, ready, err := h.service.GetTaskResult(taskID)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
+		writeTaskError(w, err)
 		return
 	}
 
@@ -154,8 +156,19 @@ func (h *TaskHandler) CommitTask(w http.ResponseWriter, r *http.Request) {
 
 	err = h.service.CompleteTask(req.TaskID, req.Result)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
+		writeTaskError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func writeTaskError(w http.ResponseWriter, err error) {
+	if errors.Is(err, domain.ErrTaskNotFound) {
+		http.Error(w, "task not found", http.StatusNotFound)
+		return
+	}
+
+	log.Printf("task operation failed: %v", err)
+
+	http.Error(w, "internal server error", http.StatusInternalServerError)
 }
