@@ -2,6 +2,9 @@ package service
 
 import (
 	"context"
+	"errors"
+	"log"
+	"sync"
 
 	"github.com/Dr0wsyC0der/async-task-service/internal/domain"
 	"github.com/Dr0wsyC0der/async-task-service/internal/queue"
@@ -16,10 +19,13 @@ type TaskPublisher interface {
 type TaskService struct {
 	repo repository.TaskRepository
 	publ TaskPublisher
+
+	pendingMu sync.Mutex
+	pending   map[string]struct{}
 }
 
 func NewTaskService(repo repository.TaskRepository, publ TaskPublisher) *TaskService {
-	return &TaskService{repo: repo, publ: publ}
+	return &TaskService{repo: repo, publ: publ, pending: make(map[string]struct{})}
 }
 
 func (s *TaskService) CreateTask(ctx context.Context, code, language string) (domain.Task, error) {
@@ -39,10 +45,19 @@ func (s *TaskService) CreateTask(ctx context.Context, code, language string) (do
 		return domain.Task{}, err
 	}
 	err = s.publ.Publish(ctx, message)
+
+	if errors.Is(err, queue.ErrPublishUnknown) {
+		log.Printf("task %s: publish outcome unknown: %v", task.ID, err)
+
+		s.markPending(task.ID)
+		return task, nil
+	}
+
 	if err != nil {
 		s.repo.Delete(task.ID)
 		return domain.Task{}, err
 	}
+
 	return task, nil
 }
 

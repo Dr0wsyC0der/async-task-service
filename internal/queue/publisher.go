@@ -10,7 +10,10 @@ import (
 	amqp "github.com/rabbitmq/amqp091-go"
 )
 
-var ErrBrokerUnavailable = errors.New("RabbitMQ unavailable")
+var (
+	ErrBrokerUnavailable = errors.New("RabbitMQ unavailable")
+	ErrPublishUnknown    = errors.New("publish outcome unknown")
+)
 
 type Publisher struct {
 	mu        sync.Mutex
@@ -124,21 +127,28 @@ func (p *Publisher) publish(ctx context.Context, message any) error {
 		})
 
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrPublishUnknown, err)
 	}
 
 	acked, err := confirmation.WaitContext(ctx)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrPublishUnknown, err)
 	}
+
 	if !acked {
-		return errors.New("RabbitMQ did not acknowledge the message")
+		return fmt.Errorf(
+			"%w: RabbitMQ did not acknowledge the message",
+			ErrPublishUnknown,
+		)
 	}
 	// RabbitMQ отправляет возврат до подтверждения публикации.
 	select {
 	case _, ok := <-returned:
 		if ok {
-			return errors.New("RabbitMQ could not route the message")
+			return fmt.Errorf(
+				"%w: RabbitMQ could not route the message",
+				ErrBrokerUnavailable,
+			)
 		}
 	default:
 	}

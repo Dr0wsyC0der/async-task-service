@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"os"
@@ -32,6 +33,7 @@ func main() {
 	sessionRepo := memory.NewSessionStorage()
 	authService := service.NewAuthService(userRepo, sessionRepo)
 	taskService := service.NewTaskService(memoryRepo, publisher)
+	go taskService.RunRetryLoop(context.Background())
 	taskHandler := handler.NewTaskHandler(taskService)
 	authHandler := handler.NewAuthHandler(authService)
 	mux := http.NewServeMux()
