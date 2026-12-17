@@ -2,9 +2,7 @@ package service
 
 import (
 	"context"
-	"errors"
-	"log"
-	"sync"
+	"fmt"
 
 	"github.com/Dr0wsyC0der/async-task-service/internal/domain"
 	"github.com/Dr0wsyC0der/async-task-service/internal/queue"
@@ -14,47 +12,35 @@ import (
 
 type TaskPublisher interface {
 	Publish(ctx context.Context, message queue.TaskMessage) error
+	Ready() error
 }
 
 type TaskService struct {
 	repo repository.TaskRepository
 	publ TaskPublisher
-
-	pendingMu sync.Mutex
-	pending   map[string]struct{}
 }
 
 func NewTaskService(repo repository.TaskRepository, publ TaskPublisher) *TaskService {
-	return &TaskService{repo: repo, publ: publ, pending: make(map[string]struct{})}
+	return &TaskService{repo: repo, publ: publ}
 }
 
 func (s *TaskService) CreateTask(ctx context.Context, code, language string) (domain.Task, error) {
+	if err := s.publ.Ready(); err != nil {
+		return domain.Task{}, fmt.Errorf(
+			"%w: %w",
+			queue.ErrBrokerUnavailable,
+			err,
+		)
+	}
 	task := domain.Task{
 		Code:     code,
 		Language: language,
 		Status:   domain.StatusInProgress,
 		ID:       uuid.New().String(),
 	}
-	message := queue.TaskMessage{
-		Code:     task.Code,
-		Language: task.Language,
-		TaskID:   task.ID,
-	}
-	err := s.repo.Create(task)
+
+	err := s.repo.Create(ctx, task)
 	if err != nil {
-		return domain.Task{}, err
-	}
-	err = s.publ.Publish(ctx, message)
-
-	if errors.Is(err, queue.ErrPublishUnknown) {
-		log.Printf("task %s: publish outcome unknown: %v", task.ID, err)
-
-		s.markPending(task.ID)
-		return task, nil
-	}
-
-	if err != nil {
-		s.repo.Delete(task.ID)
 		return domain.Task{}, err
 	}
 

@@ -21,8 +21,8 @@ func NewTaskRepository(pool *pgxpool.Pool) *TaskRepository {
 	}
 }
 
-func (r *TaskRepository) Create(task domain.Task) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func (r *TaskRepository) Create(ctx context.Context, task domain.Task) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
 	tx, err := r.pool.Begin(ctx)
@@ -121,21 +121,5 @@ func (r *TaskRepository) Complete(id, result string) error {
 	if tag.RowsAffected() == 0 {
 		return domain.ErrTaskNotFound
 	}
-	return nil
-}
-
-func (r *TaskRepository) Delete(id string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	const query = `
-		DELETE FROM tasks
-		WHERE id = $1
-	`
-	_, err := r.pool.Exec(ctx, query, id)
-	if err != nil {
-		return fmt.Errorf("delete task: %w", err)
-	}
-
 	return nil
 }
