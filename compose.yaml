@@ -1,6 +1,9 @@
 services:
   rabbitmq:
     image: rabbitmq:4.4.1-management
+    hostname: rabbitmq
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
     ports:
       - "127.0.0.1:5672:5672"
       - "127.0.0.1:15672:15672"
@@ -122,3 +125,4 @@ services:
 volumes:
   postgres_data:
   grafana_data:
+  rabbitmq_data:
