@@ -25,12 +25,18 @@ func (r *TaskRepository) Create(task domain.Task) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
 	const query = `
     INSERT INTO tasks (id, code, language, status, result)
     VALUES ($1, $2, $3, $4, $5)
 	`
 
-	_, err := r.pool.Exec(
+	_, err = tx.Exec(
 		ctx,
 		query,
 		task.ID,
@@ -41,6 +47,20 @@ func (r *TaskRepository) Create(task domain.Task) error {
 	)
 	if err != nil {
 		return fmt.Errorf("insert task: %w", err)
+	}
+
+	const outboxQuery = `
+		INSERT INTO task_outbox (task_id)
+		VALUES ($1)
+	`
+
+	_, err = tx.Exec(ctx, outboxQuery, task.ID)
+	if err != nil {
+		return fmt.Errorf("insert task into outbox: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit transaction: %w", err)
 	}
 
 	return nil
