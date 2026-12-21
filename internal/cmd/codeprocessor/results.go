@@ -16,6 +16,7 @@ import (
 
 var errCommitTemporary = errors.New("temporary commit failure")
 
+// processResult передаёт вывод в API. Если сохранить его не удалось, отправляет в очередь разбора.
 func processResult(
 	ctx context.Context,
 	delivery amqp.Delivery,
@@ -86,6 +87,7 @@ func commitResult(ctx context.Context, client *http.Client, commitURL, token str
 	return nil
 }
 
+// commitWithRetry повторяет временные ошибки до трёх попыток с учётом первой.
 func commitWithRetry(
 	ctx context.Context,
 	client *http.Client,

@@ -40,6 +40,7 @@ type TaskResultResponse struct {
 	Result string `json:"result"`
 }
 
+// TaskHandler принимает HTTP-запросы к задачам и делегирует работу сервису.
 type TaskHandler struct {
 	service *service.TaskService
 }
@@ -64,6 +65,7 @@ func NewTaskHandler(service *service.TaskService) *TaskHandler {
 // @Failure      503 {string} string "Service temporarily unavailable"
 // @Router       /task [post]
 func (h *TaskHandler) CreateTask(w http.ResponseWriter, r *http.Request) {
+	// Сначала ограничиваем всё тело, после разбора JSON отдельно проверяем размер исходника.
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	if err != nil {
 		var sizeErr *http.MaxBytesError
@@ -104,11 +106,7 @@ func (h *TaskHandler) CreateTask(w http.ResponseWriter, r *http.Request) {
 		log.Printf("create task: %v", err)
 
 		if errors.Is(err, queue.ErrBrokerUnavailable) {
-			http.Error(
-				w,
-				"service temporarily unavailable",
-				http.StatusServiceUnavailable,
-			)
+			http.Error(w, "service temporarily unavailable", http.StatusServiceUnavailable)
 			return
 		}
 
@@ -116,6 +114,7 @@ func (h *TaskHandler) CreateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Клиент получает ID сразу и позже узнаёт по нему статус и результат.
 	resp := CreateTaskResponse{ID: task.ID}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
@@ -132,12 +131,13 @@ func (h *TaskHandler) CreateTask(w http.ResponseWriter, r *http.Request) {
 // @Success      200 {object} TaskStatusResponse
 // @Failure      401 {string} string "Missing or invalid session token"
 // @Failure      404 {string} string "Task not found"
+// @Failure      500 {string} string "Internal server error"
 // @Router       /status/{task_id} [get]
 func (h *TaskHandler) GetTaskStatus(w http.ResponseWriter, r *http.Request) {
 	taskID := r.PathValue("task_id")
 	status, err := h.service.GetTaskStatus(taskID)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
+		writeTaskError(w, err)
 		return
 	}
 	resp := TaskStatusResponse{Status: status}
@@ -157,12 +157,13 @@ func (h *TaskHandler) GetTaskStatus(w http.ResponseWriter, r *http.Request) {
 // @Success      202 "Task is still processing"
 // @Failure      401 {string} string "Missing or invalid session token"
 // @Failure      404 {string} string "Task not found"
+// @Failure      500 {string} string "Internal server error"
 // @Router       /result/{task_id} [get]
 func (h *TaskHandler) GetTaskResult(w http.ResponseWriter, r *http.Request) {
 	taskID := r.PathValue("task_id")
 	result, ready, err := h.service.GetTaskResult(taskID)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
+		writeTaskError(w, err)
 		return
 	}
 
@@ -175,6 +176,7 @@ func (h *TaskHandler) GetTaskResult(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(resp)
 }
 
+// CommitTask принимает готовый результат от воркера.
 func (h *TaskHandler) CommitTask(w http.ResponseWriter, r *http.Request) {
 	var req CommitTaskRequest
 	err := json.NewDecoder(r.Body).Decode(&req)
@@ -190,8 +192,19 @@ func (h *TaskHandler) CommitTask(w http.ResponseWriter, r *http.Request) {
 
 	err = h.service.CompleteTask(req.TaskID, req.Result)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
+		writeTaskError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func writeTaskError(w http.ResponseWriter, err error) {
+	if errors.Is(err, domain.ErrTaskNotFound) {
+		http.Error(w, "task not found", http.StatusNotFound)
+		return
+	}
+
+	log.Printf("task operation failed: %v", err)
+
+	http.Error(w, "internal server error", http.StatusInternalServerError)
 }

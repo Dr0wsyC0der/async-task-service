@@ -2,9 +2,7 @@ package service
 
 import (
 	"context"
-	"errors"
-	"log"
-	"sync"
+	"fmt"
 
 	"github.com/Dr0wsyC0der/async-task-service/internal/domain"
 	"github.com/Dr0wsyC0der/async-task-service/internal/queue"
@@ -12,49 +10,40 @@ import (
 	"github.com/google/uuid"
 )
 
+// TaskPublisher позволяет проверить брокер и отправить задание из фонового цикла.
 type TaskPublisher interface {
 	Publish(ctx context.Context, message queue.TaskMessage) error
+	Ready() error
 }
 
 type TaskService struct {
 	repo repository.TaskRepository
 	publ TaskPublisher
-
-	pendingMu sync.Mutex
-	pending   map[string]struct{}
 }
 
 func NewTaskService(repo repository.TaskRepository, publ TaskPublisher) *TaskService {
-	return &TaskService{repo: repo, publ: publ, pending: make(map[string]struct{})}
+	return &TaskService{repo: repo, publ: publ}
 }
 
+// CreateTask возвращает ID после записи задачи и задания на отправку в одной транзакции.
 func (s *TaskService) CreateTask(ctx context.Context, code, language string) (domain.Task, error) {
+	// Отказываем до записи в БД, если брокер уже недоступен. При последующем сбое остаётся Outbox.
+	if err := s.publ.Ready(); err != nil {
+		return domain.Task{}, fmt.Errorf(
+			"%w: %w",
+			queue.ErrBrokerUnavailable,
+			err,
+		)
+	}
 	task := domain.Task{
 		Code:     code,
 		Language: language,
 		Status:   domain.StatusInProgress,
 		ID:       uuid.New().String(),
 	}
-	message := queue.TaskMessage{
-		Code:     task.Code,
-		Language: task.Language,
-		TaskID:   task.ID,
-	}
-	err := s.repo.Create(task)
+
+	err := s.repo.Create(ctx, task)
 	if err != nil {
-		return domain.Task{}, err
-	}
-	err = s.publ.Publish(ctx, message)
-
-	if errors.Is(err, queue.ErrPublishUnknown) {
-		log.Printf("task %s: publish outcome unknown: %v", task.ID, err)
-
-		s.markPending(task.ID)
-		return task, nil
-	}
-
-	if err != nil {
-		s.repo.Delete(task.ID)
 		return domain.Task{}, err
 	}
 
@@ -69,6 +58,7 @@ func (s *TaskService) GetTaskStatus(id string) (domain.Status, error) {
 	return task.Status, nil
 }
 
+// GetTaskResult отличает пустой вывод готовой программы от задачи, которая ещё выполняется.
 func (s *TaskService) GetTaskResult(id string) (result string, ready bool, err error) {
 	task, err := s.repo.GetByID(id)
 	if err != nil {
@@ -80,6 +70,7 @@ func (s *TaskService) GetTaskResult(id string) (result string, ready bool, err e
 	return task.Result, true, nil
 }
 
+// CompleteTask сохраняет первый результат, в том числе при повторной доставке.
 func (s *TaskService) CompleteTask(taskID, result string) error {
 	return s.repo.Complete(taskID, result)
 }

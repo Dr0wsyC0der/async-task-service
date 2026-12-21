@@ -15,6 +15,7 @@ var (
 	ErrPublishUnknown    = errors.New("publish outcome unknown")
 )
 
+// Publisher переиспользует соединение и открывает отдельный канал для каждой публикации.
 type Publisher struct {
 	mu        sync.Mutex
 	conn      *amqp.Connection
@@ -49,6 +50,7 @@ func openConnection(url, queueName string) (*amqp.Connection, error) {
 	}
 	defer ch.Close()
 
+	// При восстановлении соединения повторно объявляем долговечную кворумную очередь.
 	_, err = ch.QueueDeclare(
 		queueName,
 		true,
@@ -108,6 +110,7 @@ func (p *Publisher) publish(ctx context.Context, message any) error {
 		return fmt.Errorf("%w: %w", ErrBrokerUnavailable, err)
 	}
 	defer ch.Close()
+	// Запрашиваем подтверждение приёма сообщения у брокера.
 	err = ch.Confirm(false)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBrokerUnavailable, err)
@@ -130,6 +133,7 @@ func (p *Publisher) publish(ctx context.Context, message any) error {
 		return fmt.Errorf("%w: %w", ErrPublishUnknown, err)
 	}
 
+	// Отмена ожидания ещё не означает, что брокер не получил сообщение.
 	acked, err := confirmation.WaitContext(ctx)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrPublishUnknown, err)
@@ -155,6 +159,7 @@ func (p *Publisher) publish(ctx context.Context, message any) error {
 	return nil
 }
 
+// connection защищает переподключение мьютексом, чтобы параллельные запросы использовали одно соединение.
 func (p *Publisher) connection() (*amqp.Connection, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -177,6 +182,7 @@ func (p *Publisher) connection() (*amqp.Connection, error) {
 	return conn, nil
 }
 
+// Ready проверяет доступность брокера и существование очереди без отправки задания.
 func (p *Publisher) Ready() error {
 	conn, err := p.connection()
 	if err != nil {
