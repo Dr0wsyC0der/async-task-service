@@ -143,10 +143,13 @@ def test_create_task_rejects_invalid_payload(auth_headers, payload, expected_sta
 
 
 def test_create_task_rejects_oversized_request_body(auth_headers):
+    # Дополняем JSON пробелами до превышения лимита тела ровно на один байт.
+    payload = b'{"language":"python","code":"print(1)"}'
+    body = payload.ljust(512 * 1024 + 1, b" ")
     response = requests.post(
         f"{BASE_URL}/task",
-        headers=auth_headers,
-        json={"code": "x" * (512 * 1024), "language": "python"},
+        headers={**auth_headers, "Content-Type": "application/json"},
+        data=body,
         timeout=5,
     )
 
