@@ -4,4 +4,5 @@ providers:
   - name: codeprocessor
     type: file
     options:
+      # Compose монтирует в эту папку JSON дашборда.
       path: /etc/grafana/dashboards

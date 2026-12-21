@@ -9,6 +9,7 @@ import (
 	"github.com/Dr0wsyC0der/async-task-service/internal/queue"
 )
 
+// publishTask обрабатывает одну запись Outbox при первой и повторной отправке.
 func (s *TaskService) publishTask(ctx context.Context, id string) {
 	task, err := s.repo.GetByID(id)
 	if err != nil {
@@ -16,6 +17,7 @@ func (s *TaskService) publishTask(ctx context.Context, id string) {
 		return
 	}
 
+	// Если результат уже пришёл, остаётся только убрать запись из Outbox.
 	if task.Status != domain.StatusReady {
 		message := queue.TaskMessage{
 			TaskID:   task.ID,
@@ -30,6 +32,7 @@ func (s *TaskService) publishTask(ctx context.Context, id string) {
 		if err != nil {
 			log.Printf("publish task %s: %v", id, err)
 
+			// Таймаут публикации уже мог истечь, поэтому для записи в БД берём контекст цикла.
 			if err := s.repo.ScheduleRetry(ctx, id); err != nil {
 				log.Printf("schedule retry %s: %v", id, err)
 			}
@@ -38,11 +41,13 @@ func (s *TaskService) publishTask(ctx context.Context, id string) {
 		}
 	}
 
+	// Если здесь произойдёт сбой, следующая выборка может снова вернуть этот ID.
 	if err := s.repo.MarkPublished(ctx, id); err != nil {
 		log.Printf("mark task published %s: %v", id, err)
 	}
 }
 
+// RunRetryLoop опрашивает Outbox раз в секунду. Время повтора каждой задачи хранится в БД.
 func (s *TaskService) RunRetryLoop(ctx context.Context) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()

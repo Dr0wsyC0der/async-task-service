@@ -19,6 +19,7 @@ import (
 const resultQueue = "code.results"
 
 func main() {
+	// Сервер метрик продолжает работать, пока воркер восстанавливает подключение к брокеру.
 	metricsServer, err := startMetricsServer()
 	if err != nil {
 		log.Fatalf("start metrics server: %v", err)
@@ -48,6 +49,7 @@ func run() error {
 	}
 	defer ch.Close()
 
+	// Тип и параметры очереди заданий должны совпадать с объявлением в API.
 	q, err := ch.QueueDeclare(
 		os.Getenv("RABBITMQ_QUEUE"),
 		true,
@@ -82,6 +84,7 @@ func run() error {
 	}
 	defer failedPublisher.Close()
 
+	// У каждой подписки свой канал AMQP и свой счётчик подтверждений.
 	resultChannel, err := conn.Channel()
 	if err != nil {
 		return err
@@ -146,6 +149,7 @@ func consume(ctx context.Context, deliveries <-chan amqp.Delivery, handle func(a
 	}
 }
 
+// processDelivery подтверждает задачу только после передачи результата в code.results.
 func processDelivery(
 	ctx context.Context,
 	delivery amqp.Delivery,
@@ -171,6 +175,7 @@ func processDelivery(
 	return publishAndAck(ctx, delivery, resultPublisher, result)
 }
 
+// executeWithRetry даёт раннеру до трёх попыток и возвращает диагностику при сбое.
 func executeWithRetry(ctx context.Context, dockerRunner *runner.DockerRunner, message queue.TaskMessage) string {
 	const maxAttempts = 3
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
@@ -205,6 +210,7 @@ func executeTask(ctx context.Context, dockerRunner *runner.DockerRunner, message
 	var result runner.RunResult
 	var err error
 
+	// Гистограмма учитывает каждую попытку запуска поддерживаемого языка.
 	startedAt := time.Now()
 
 	switch message.Language {
@@ -223,6 +229,7 @@ func executeTask(ctx context.Context, dockerRunner *runner.DockerRunner, message
 		return "", fmt.Errorf("run %s task %s: %w", message.Language, message.TaskID, err)
 	}
 
+	// В журнал пишем только ID и код выхода. Вывод предназначен для клиента.
 	log.Printf("task %s: exit=%d", message.TaskID, result.ExitCode)
 	return result.Stdout + result.Stderr, nil
 }

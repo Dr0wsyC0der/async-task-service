@@ -11,6 +11,7 @@ import (
 	"github.com/moby/moby/client"
 )
 
+// DockerRunner создаёт временный контейнер для каждой попытки выполнения.
 type DockerRunner struct {
 	cli   *client.Client
 	image string
@@ -45,7 +46,9 @@ func (r *DockerRunner) Close() error {
 	return r.cli.Close()
 }
 
+// Run читает вывод во время выполнения и удаляет контейнер при выходе.
 func (r *DockerRunner) Run(ctx context.Context, cmd []string, opts RunOptions) (result RunResult, err error) {
+	// Создание, запуск и чтение вывода делят один пятисекундный таймаут.
 	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
@@ -55,6 +58,7 @@ func (r *DockerRunner) Run(ctx context.Context, cmd []string, opts RunOptions) (
 	}
 
 	defer func() {
+		// Отдельный контекст позволяет удалить контейнер даже после таймаута запуска.
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 
@@ -64,10 +68,12 @@ func (r *DockerRunner) Run(ctx context.Context, cmd []string, opts RunOptions) (
 			client.ContainerRemoveOptions{Force: true},
 		)
 		if removeErr != nil {
+			// Сохраняем обе ошибки, если не удалось и выполнить задачу, и удалить контейнер.
 			err = errors.Join(err, removeErr)
 		}
 	}()
 
+	// Подключаемся до запуска, чтобы не потерять вывод короткой программы.
 	stream, err := r.cli.ContainerAttach(
 		runCtx,
 		created.ID,
@@ -82,6 +88,7 @@ func (r *DockerRunner) Run(ctx context.Context, cmd []string, opts RunOptions) (
 	}
 	defer stream.Close()
 
+	// Закрытие потока прерывает заблокированное чтение при отмене контекста.
 	stop := context.AfterFunc(runCtx, stream.Close)
 	defer stop()
 
@@ -111,6 +118,7 @@ func (r *DockerRunner) Run(ctx context.Context, cmd []string, opts RunOptions) (
 
 func (r *DockerRunner) containerOptions(cmd []string, opts RunOptions) client.ContainerCreateOptions {
 	workDirMode := "noexec"
+	// Временный каталог должен разрешать запуск скомпилированной программы на C.
 	if opts.WorkDirExecutable {
 		workDirMode = "exec"
 	}
@@ -123,6 +131,7 @@ func (r *DockerRunner) containerOptions(cmd []string, opts RunOptions) client.Co
 		HostConfig: &container.HostConfig{
 			NetworkMode:    "none",
 			ReadonlyRootfs: true,
+			// Вывод уже читаем из потока. Отключаем его дублирование в логах Docker.
 			LogConfig: container.LogConfig{
 				Type: "none",
 			},
@@ -158,6 +167,7 @@ func (r *DockerRunner) waitForExit(ctx context.Context, containerID string) (int
 }
 
 func readOutput(logs io.Reader) (string, string, error) {
+	// Оба буфера делят один бюджет вывода для stdout и stderr.
 	remaining := maxOutputBytes
 
 	stdout := limitedBuffer{

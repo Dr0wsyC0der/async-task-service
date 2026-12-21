@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// TaskRepository хранит задачи и записи об отправке в одной базе PostgreSQL.
 type TaskRepository struct {
 	pool *pgxpool.Pool
 }
@@ -21,6 +22,7 @@ func NewTaskRepository(pool *pgxpool.Pool) *TaskRepository {
 	}
 }
 
+// Create атомарно сохраняет задачу и её ID в task_outbox.
 func (r *TaskRepository) Create(ctx context.Context, task domain.Task) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -29,6 +31,7 @@ func (r *TaskRepository) Create(ctx context.Context, task domain.Task) error {
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
+	// При раннем выходе откатываем обе вставки. После Commit транзакция уже закрыта.
 	defer tx.Rollback(ctx)
 
 	const query = `
@@ -88,6 +91,7 @@ func (r *TaskRepository) GetByID(id string) (domain.Task, error) {
 		&result,
 	)
 
+	// Отсутствующую строку отличаем от ошибки подключения или чтения.
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Task{}, domain.ErrTaskNotFound
 	}
@@ -118,6 +122,7 @@ func (r *TaskRepository) Complete(id, result string) error {
 	if err != nil {
 		return fmt.Errorf("complete task: %w", err)
 	}
+	// UPDATE без совпадений завершается успешно, поэтому проверяем число затронутых строк.
 	if tag.RowsAffected() == 0 {
 		return domain.ErrTaskNotFound
 	}

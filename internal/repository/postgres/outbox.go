@@ -6,6 +6,7 @@ import (
 	"time"
 )
 
+// GetPendingTaskIDs выбирает ID для отправки в порядке наступления следующей попытки.
 func (r *TaskRepository) GetPendingTaskIDs(
 	ctx context.Context,
 	limit int,
@@ -39,6 +40,7 @@ func (r *TaskRepository) GetPendingTaskIDs(
 		ids = append(ids, id)
 	}
 
+	// Next возвращает false и при обрыве чтения. Проверяем, что получили всю выборку.
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate pending tasks: %w", err)
 	}
@@ -46,6 +48,7 @@ func (r *TaskRepository) GetPendingTaskIDs(
 	return ids, nil
 }
 
+// MarkPublished удаляет только запись об отправке. Повторное удаление безопасно.
 func (r *TaskRepository) MarkPublished(
 	ctx context.Context,
 	taskID string,
@@ -66,6 +69,7 @@ func (r *TaskRepository) MarkPublished(
 	return nil
 }
 
+// ScheduleRetry переносит публикацию на 10 секунд по часам PostgreSQL.
 func (r *TaskRepository) ScheduleRetry(
 	ctx context.Context,
 	taskID string,

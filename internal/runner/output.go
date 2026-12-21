@@ -9,6 +9,7 @@ const maxOutputBytes = 1024 * 1024
 
 var ErrOutputLimit = errors.New("output limit exceeded")
 
+// Оба потока используют один счётчик. StdCopy вызывает Write последовательно.
 type limitedBuffer struct {
 	buffer    bytes.Buffer
 	remaining *int
