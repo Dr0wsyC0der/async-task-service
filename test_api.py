@@ -111,6 +111,49 @@ def test_task_requires_payload(auth_headers):
 
 
 @pytest.mark.parametrize(
+    ("payload", "expected_status"),
+    [
+        pytest.param({}, 400, id="empty-object"),
+        pytest.param(
+            {"code": " \t\n", "language": "python"},
+            400,
+            id="whitespace-only-code",
+        ),
+        pytest.param(
+            {"code": "print(1)", "language": "javascript"},
+            400,
+            id="unsupported-language",
+        ),
+        pytest.param(
+            {"code": "x" * (64 * 1024 + 1), "language": "python"},
+            413,
+            id="source-too-large",
+        ),
+    ],
+)
+def test_create_task_rejects_invalid_payload(auth_headers, payload, expected_status):
+    response = requests.post(
+        f"{BASE_URL}/task",
+        headers=auth_headers,
+        json=payload,
+        timeout=5,
+    )
+
+    assert response.status_code == expected_status, response.text
+
+
+def test_create_task_rejects_oversized_request_body(auth_headers):
+    response = requests.post(
+        f"{BASE_URL}/task",
+        headers=auth_headers,
+        json={"code": "x" * (512 * 1024), "language": "python"},
+        timeout=5,
+    )
+
+    assert response.status_code == 413, response.text
+
+
+@pytest.mark.parametrize(
     "headers",
     [{}, {"Authorization": "Bearer not-a-session-token"}],
     ids=["missing-token", "unknown-token"],

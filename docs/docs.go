@@ -230,7 +230,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Submit code for asynchronous processing",
+                "description": "Submit non-empty code in python, gcc, or clang. Code limit: 64 KiB; request body limit: 512 KiB.",
                 "consumes": [
                     "application/json"
                 ],
@@ -267,6 +267,12 @@ const docTemplate = `{
                     },
                     "401": {
                         "description": "Missing or invalid session token",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "413": {
+                        "description": "Request body or source code is too large",
                         "schema": {
                             "type": "string"
                         }
