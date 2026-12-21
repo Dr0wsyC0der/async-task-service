@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 
 	"github.com/Dr0wsyC0der/async-task-service/internal/domain"
@@ -53,6 +54,9 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid credentials", http.StatusUnauthorized)
 			return
 		}
+
+		log.Printf("login: %v", err)
+
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}

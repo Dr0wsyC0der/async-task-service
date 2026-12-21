@@ -2,10 +2,20 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
+	"log"
 	"net/http"
+	"strings"
 
 	"github.com/Dr0wsyC0der/async-task-service/internal/domain"
+	"github.com/Dr0wsyC0der/async-task-service/internal/queue"
 	"github.com/Dr0wsyC0der/async-task-service/internal/service"
+)
+
+const (
+	maxCodeBytes = 64 * 1024
+	maxBodyBytes = 512 * 1024
 )
 
 type CreateTaskRequest struct {
@@ -41,7 +51,7 @@ func NewTaskHandler(service *service.TaskService) *TaskHandler {
 
 // CreateTask godoc
 // @Summary      Create a new task
-// @Description  Submit code for asynchronous processing
+// @Description  Submit non-empty code in python, gcc, or clang. Code limit: 64 KiB; request body limit: 512 KiB.
 // @Tags         tasks
 // @Accept       json
 // @Produce      json
@@ -50,19 +60,56 @@ func NewTaskHandler(service *service.TaskService) *TaskHandler {
 // @Success      201 {object} CreateTaskResponse
 // @Failure      400 {string} string "Invalid request"
 // @Failure      401 {string} string "Missing or invalid session token"
+// @Failure      413 {string} string "Request body or source code is too large"
 // @Failure      500 {string} string "Internal server error"
+// @Failure      503 {string} string "Service temporarily unavailable"
 // @Router       /task [post]
 func (h *TaskHandler) CreateTask(w http.ResponseWriter, r *http.Request) {
-	var req CreateTaskRequest
-	err := json.NewDecoder(r.Body).Decode(&req)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		var sizeErr *http.MaxBytesError
+		if errors.As(err, &sizeErr) {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+
+	var req CreateTaskRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		http.Error(w, "invalid JSON", http.StatusBadRequest)
+		return
+	}
+
+	if len(req.Code) > maxCodeBytes {
+		http.Error(w, "code too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+
+	if strings.TrimSpace(req.Code) == "" {
+		http.Error(w, "code cannot be empty", http.StatusBadRequest)
+		return
+	}
+
+	switch req.Language {
+	case "python", "gcc", "clang":
+	default:
+		http.Error(w, "unsupported language", http.StatusBadRequest)
 		return
 	}
 
 	task, err := h.service.CreateTask(r.Context(), req.Code, req.Language)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		log.Printf("create task: %v", err)
+
+		if errors.Is(err, queue.ErrBrokerUnavailable) {
+			http.Error(w, "service temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
+
+		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
 
@@ -83,12 +130,13 @@ func (h *TaskHandler) CreateTask(w http.ResponseWriter, r *http.Request) {
 // @Success      200 {object} TaskStatusResponse
 // @Failure      401 {string} string "Missing or invalid session token"
 // @Failure      404 {string} string "Task not found"
+// @Failure      500 {string} string "Internal server error"
 // @Router       /status/{task_id} [get]
 func (h *TaskHandler) GetTaskStatus(w http.ResponseWriter, r *http.Request) {
 	taskID := r.PathValue("task_id")
 	status, err := h.service.GetTaskStatus(taskID)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
+		writeTaskError(w, err)
 		return
 	}
 	resp := TaskStatusResponse{Status: status}
@@ -108,12 +156,13 @@ func (h *TaskHandler) GetTaskStatus(w http.ResponseWriter, r *http.Request) {
 // @Success      202 "Task is still processing"
 // @Failure      401 {string} string "Missing or invalid session token"
 // @Failure      404 {string} string "Task not found"
+// @Failure      500 {string} string "Internal server error"
 // @Router       /result/{task_id} [get]
 func (h *TaskHandler) GetTaskResult(w http.ResponseWriter, r *http.Request) {
 	taskID := r.PathValue("task_id")
 	result, ready, err := h.service.GetTaskResult(taskID)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
+		writeTaskError(w, err)
 		return
 	}
 
@@ -142,8 +191,19 @@ func (h *TaskHandler) CommitTask(w http.ResponseWriter, r *http.Request) {
 
 	err = h.service.CompleteTask(req.TaskID, req.Result)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
+		writeTaskError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func writeTaskError(w http.ResponseWriter, err error) {
+	if errors.Is(err, domain.ErrTaskNotFound) {
+		http.Error(w, "task not found", http.StatusNotFound)
+		return
+	}
+
+	log.Printf("task operation failed: %v", err)
+
+	http.Error(w, "internal server error", http.StatusInternalServerError)
 }

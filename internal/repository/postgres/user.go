@@ -2,10 +2,12 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/Dr0wsyC0der/async-task-service/internal/domain"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -53,6 +55,11 @@ func (r *UserRepository) GetByLogin(login string) (domain.User, error) {
 		&user.Login,
 		&user.PasswordHash,
 	)
+
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.User{}, domain.ErrUserNotFound
+	}
+
 	if err != nil {
 		return domain.User{}, fmt.Errorf("get user by login: %w", err)
 	}

@@ -1,6 +1,9 @@
 services:
   rabbitmq:
     image: rabbitmq:4.4.1-management
+    hostname: rabbitmq
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
     ports:
       - "127.0.0.1:5672:5672"
       - "127.0.0.1:15672:15672"
@@ -17,7 +20,7 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     environment:
-      RABBITMQ_URL: "amqp://hw3:hw3-local@rabbitmq:5672/"
+      RABBITMQ_URL: "amqp://hw3:hw3-local@rabbitmq:5672/?connection_timeout=1000"
       DATABASE_URL: "postgres://dev:dev_local@postgres:5432/async_tasks?sslmode=disable"
       WORKER_TOKEN: "${WORKER_TOKEN:-local-test-token}"
       REDIS_ADDR: "redis:6379"
@@ -30,7 +33,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8000/swagger/doc.json" ]
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8000/ready" ]
       interval: 2s
       timeout: 3s
       retries: 15
@@ -39,7 +42,7 @@ services:
       context: .
       dockerfile: internal/cmd/codeprocessor/Dockerfile
     environment:
-      RABBITMQ_URL: "amqp://hw3:hw3-local@rabbitmq:5672/"
+      RABBITMQ_URL: "amqp://hw3:hw3-local@rabbitmq:5672/?connection_timeout=1000"
       RABBITMQ_QUEUE: "code.tasks"
       # Для связи между сервисами Compose используются их имена и внутренние порты.
       API_COMMIT_URL: "http://api:8000/commit"
@@ -128,3 +131,4 @@ services:
 volumes:
   postgres_data:
   grafana_data:
+  rabbitmq_data:

@@ -2,14 +2,16 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/Dr0wsyC0der/async-task-service/internal/domain"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// TaskRepository хранит задачи в PostgreSQL, используя общий пул подключений.
+// TaskRepository хранит задачи и записи об отправке в одной базе PostgreSQL.
 type TaskRepository struct {
 	pool *pgxpool.Pool
 }
@@ -20,17 +22,24 @@ func NewTaskRepository(pool *pgxpool.Pool) *TaskRepository {
 	}
 }
 
-func (r *TaskRepository) Create(task domain.Task) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+// Create атомарно сохраняет задачу и её ID в task_outbox.
+func (r *TaskRepository) Create(ctx context.Context, task domain.Task) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	// При раннем выходе откатываем обе вставки. После Commit транзакция уже закрыта.
+	defer tx.Rollback(ctx)
 
 	const query = `
     INSERT INTO tasks (id, code, language, status, result)
     VALUES ($1, $2, $3, $4, $5)
 	`
 
-	// В Go код и результат представлены строками, а в PostgreSQL хранятся как BYTEA.
-	_, err := r.pool.Exec(
+	_, err = tx.Exec(
 		ctx,
 		query,
 		task.ID,
@@ -41,6 +50,20 @@ func (r *TaskRepository) Create(task domain.Task) error {
 	)
 	if err != nil {
 		return fmt.Errorf("insert task: %w", err)
+	}
+
+	const outboxQuery = `
+		INSERT INTO task_outbox (task_id)
+		VALUES ($1)
+	`
+
+	_, err = tx.Exec(ctx, outboxQuery, task.ID)
+	if err != nil {
+		return fmt.Errorf("insert task into outbox: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit transaction: %w", err)
 	}
 
 	return nil
@@ -60,7 +83,6 @@ func (r *TaskRepository) GetByID(id string) (domain.Task, error) {
 	var code, result []byte
 	var status string
 
-	// Scan записывает колонки по порядку SELECT, поэтому ему нужны адреса переменных.
 	err := r.pool.QueryRow(ctx, query, id).Scan(
 		&task.ID,
 		&code,
@@ -68,6 +90,12 @@ func (r *TaskRepository) GetByID(id string) (domain.Task, error) {
 		&status,
 		&result,
 	)
+
+	// Отсутствующую строку отличаем от ошибки подключения или чтения.
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Task{}, domain.ErrTaskNotFound
+	}
+
 	if err != nil {
 		return domain.Task{}, fmt.Errorf("get task by ID: %w", err)
 	}
@@ -78,50 +106,25 @@ func (r *TaskRepository) GetByID(id string) (domain.Task, error) {
 	return task, nil
 }
 
-func (r *TaskRepository) Update(task domain.Task) error {
+func (r *TaskRepository) Complete(id, result string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
+	// При повторной доставке сохраняем первый результат в том же атомарном UPDATE.
 	const query = `
 		UPDATE tasks
-		SET code = $1,
-		language = $2,
-		status = $3,
-		result = $4
-		WHERE id = $5
+		SET status = $1,
+		    result = CASE WHEN status = $1 THEN result ELSE $2 END
+		WHERE id = $3
 	`
 
-	tag, err := r.pool.Exec(
-		ctx,
-		query,
-		[]byte(task.Code),
-		task.Language,
-		string(task.Status),
-		[]byte(task.Result),
-		task.ID,
-	)
+	tag, err := r.pool.Exec(ctx, query, string(domain.StatusReady), []byte(result), id)
 	if err != nil {
-		return fmt.Errorf("update task: %w", err)
+		return fmt.Errorf("complete task: %w", err)
 	}
-	// UPDATE может выполниться без ошибки, даже если такого ID уже нет.
+	// UPDATE без совпадений завершается успешно, поэтому проверяем число затронутых строк.
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("task with ID %s not found", task.ID)
+		return domain.ErrTaskNotFound
 	}
-	return nil
-}
-
-func (r *TaskRepository) Delete(id string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	const query = `
-		DELETE FROM tasks
-		WHERE id = $1
-	`
-	_, err := r.pool.Exec(ctx, query, id)
-	if err != nil {
-		return fmt.Errorf("delete task: %w", err)
-	}
-
 	return nil
 }

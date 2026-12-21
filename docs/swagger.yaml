@@ -144,6 +144,10 @@ paths:
           description: Task not found
           schema:
             type: string
+        "500":
+          description: Internal server error
+          schema:
+            type: string
       security:
       - BearerAuth: []
       summary: Get task result
@@ -173,6 +177,10 @@ paths:
           description: Task not found
           schema:
             type: string
+        "500":
+          description: Internal server error
+          schema:
+            type: string
       security:
       - BearerAuth: []
       summary: Get task status
@@ -182,7 +190,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: Submit code for asynchronous processing
+      description: 'Submit non-empty code in python, gcc, or clang. Code limit: 64
+        KiB; request body limit: 512 KiB.'
       parameters:
       - description: Task data
         in: body
@@ -205,8 +214,16 @@ paths:
           description: Missing or invalid session token
           schema:
             type: string
+        "413":
+          description: Request body or source code is too large
+          schema:
+            type: string
         "500":
           description: Internal server error
+          schema:
+            type: string
+        "503":
+          description: Service temporarily unavailable
           schema:
             type: string
       security:

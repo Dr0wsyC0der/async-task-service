@@ -53,13 +53,15 @@ func (s *AuthService) Register(login, password string) error {
 
 func (s *AuthService) Login(login, password string) (string, error) {
 	user, err := s.userRepo.GetByLogin(strings.TrimSpace(login))
-	if err != nil {
+	if errors.Is(err, domain.ErrUserNotFound) {
 		return "", ErrInvalidCredentials
+	}
+	if err != nil {
+		return "", err
 	}
 	if password == "" || len(password) > 72 {
 		return "", ErrInvalidCredentials
 	}
-
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
 		return "", ErrInvalidCredentials
 	}

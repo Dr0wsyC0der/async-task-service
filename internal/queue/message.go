@@ -6,3 +6,8 @@ type TaskMessage struct {
 	Language string `json:"language"`
 	TaskID   string `json:"task_id"`
 }
+
+type ResultMessage struct {
+	TaskID string `json:"task_id"`
+	Result string `json:"result"`
+}
