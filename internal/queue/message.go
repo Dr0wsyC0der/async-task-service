@@ -7,6 +7,7 @@ type TaskMessage struct {
 	TaskID   string `json:"task_id"`
 }
 
+// ResultMessage связывает вывод или диагностику с ID исходной задачи.
 type ResultMessage struct {
 	TaskID string `json:"task_id"`
 	Result string `json:"result"`

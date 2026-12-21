@@ -65,6 +65,7 @@ func NewTaskHandler(service *service.TaskService) *TaskHandler {
 // @Failure      503 {string} string "Service temporarily unavailable"
 // @Router       /task [post]
 func (h *TaskHandler) CreateTask(w http.ResponseWriter, r *http.Request) {
+	// Сначала ограничиваем всё тело, после разбора JSON отдельно проверяем размер исходника.
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	if err != nil {
 		var sizeErr *http.MaxBytesError

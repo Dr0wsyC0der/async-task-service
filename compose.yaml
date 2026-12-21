@@ -1,6 +1,7 @@
 services:
   rabbitmq:
     image: rabbitmq:4.4.1-management
+    # Постоянное имя узла позволяет найти прежние данные RabbitMQ после пересоздания контейнера.
     hostname: rabbitmq
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq

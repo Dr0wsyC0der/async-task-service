@@ -87,6 +87,7 @@ func run() error {
 
 	authService := service.NewAuthService(userRepo, sessionRepo)
 	taskService := service.NewTaskService(taskRepo, publisher)
+	// Один фоновый цикл отправляет новые задачи и подхватывает записи после рестарта API.
 	go taskService.RunRetryLoop(context.Background())
 	taskHandler := handler.NewTaskHandler(taskService)
 	authHandler := handler.NewAuthHandler(authService)
